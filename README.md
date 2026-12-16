@@ -1,3 +1,22 @@
+<h1 align="center">Lobster Roll</h1>
+
+<p align="center">
+  Scan a whole roll of film with your camera, then convert it.<br>
+  Lobster Roll controls the <b>Robolobster</b> film transport, a motorised film advance for the
+  Lobster Holder AIO, and hands every finished roll to the DumbConvert negative converter.
+</p>
+
+> **Status: work in progress.** Nothing here is released yet. Until the first Lobster Roll release,
+> everything below this section is DumbConvert's own README, kept unchanged.
+
+- **Licence:** GPLv3, the same as DumbConvert and NegPy. See [LICENSE](LICENSE).
+- **Based on:** [DumbConvert](https://github.com/jiijii0/dumbconvert) by jiijii0, which uses the
+  [NegPy](https://github.com/marcinz606/NegPy) engine by marcinz606. All their copyright notices and
+  the third-party notices in `vendor/negpy/NOTICE.md` are kept.
+- **Platforms:** macOS first. Linux is kept portable. Windows is out of scope for now.
+
+---
+
 <h1 align="center">DumbConvert</h1>
 
 <p align="center">

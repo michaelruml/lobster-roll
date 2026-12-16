@@ -1,0 +1,31 @@
+# NegPy's Qt-free capture layer, vendored for Lobster Roll. See VENDORED.md.
+# It imports a few modules of DumbConvert's NegPy fork (vendor/negpy), which is installed separately.
+[project]
+name = "negpy-capture"
+version = "0.71.1"
+description = "NegPy 0.71.1's Qt-free camera capture layer (libgphoto2) and its hardware simulator, vendored for Lobster Roll."
+readme = "VENDORED.md"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [
+    { name = "marcinz606" },
+    { name = "NegPy Contributors" },
+]
+requires-python = ">=3.13"
+# What the simulated camera needs; DumbConvert's requirements.txt already installs (and pins) them.
+dependencies = [
+    "numpy",
+    "pillow",
+    "tifffile",
+]
+
+[project.optional-dependencies]
+# The real camera: python-gphoto2 bundles libgphoto2, which has no Windows build.
+camera = ["gphoto2>=2.5; sys_platform != 'win32'"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["negpy_capture*"]

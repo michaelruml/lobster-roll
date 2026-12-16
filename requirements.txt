@@ -12,3 +12,5 @@ imageio
 piexif
 wgpu==0.31.1
 pillow-heif
+# Lobster Roll: the serial link to Robolobster (DumbConvert dropped it in 4f5f94b)
+pyserial>=3.5

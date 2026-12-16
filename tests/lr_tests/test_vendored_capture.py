@@ -55,7 +55,8 @@ class VendoredCaptureTest(unittest.TestCase):
         from negpy_capture.settings import ScanlightSettings, WhiteCaptureMode
 
         self.assertEqual(WhiteCaptureMode.C41, ProcessMode.C41)
-        self.assertEqual(ScanlightSettings(white_process_mode="b&w").white_process_mode, WhiteCaptureMode.BW)
+        saved = ScanlightSettings(white_process_mode="b&w")  # pyright: ignore[reportArgumentType]  # as read from a settings file
+        self.assertEqual(saved.white_process_mode, WhiteCaptureMode.BW)
 
 
 if __name__ == "__main__":

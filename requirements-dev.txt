@@ -1,2 +1,4 @@
 # What the tests and the linter need on top of requirements.txt
 ruff==0.17.5
+# Type checks for Lobster Roll's own code only (pyrightconfig.json). Run:  .venv/bin/pyright
+pyright==1.1.414

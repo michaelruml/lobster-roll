@@ -29,7 +29,7 @@ class IdentityTest(unittest.TestCase):
         win = dc.MainWindow()
         self.addCleanup(win.close)
         self.addCleanup(win._recovery_timer.stop)
-        data = QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
+        data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
         self.assertTrue(data.rstrip("/").endswith("Lobster Roll"), data)
         self.assertEqual(win.windowTitle(), "Lobster Roll")
         about = [w.text() for w in win.findChildren(QLabel) if "NegPy engine" in w.text()]

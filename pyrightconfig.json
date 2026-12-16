@@ -1,0 +1,22 @@
+{
+  "include": [
+    "lobster_roll",
+    "tests/lr_tests"
+  ],
+  "exclude": [
+    "vendor",
+    "dumbconvert",
+    "**/__pycache__",
+    "build",
+    "dist"
+  ],
+  "extraPaths": [
+    "tests",
+    "vendor/negpy",
+    "vendor/negpy-capture"
+  ],
+  "typeCheckingMode": "standard",
+  "pythonVersion": "3.13",
+  "venvPath": ".",
+  "venv": ".venv"
+}

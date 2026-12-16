@@ -46,3 +46,18 @@ under that workflow `lr_tests.test_vendored_capture` would fail on import; `lobs
 | test (ubuntu-latest) | not run: no Linux or Docker on this Mac |
 | test (windows-latest) | not run: no Windows |
 | negpy | not re-run: `vendor/negpy` is unchanged since `e997fc8`, where it passed |
+
+## 2026-12-16, commit `b08d7b6` (pyserial, pyright and `pyrightconfig.json`)
+
+Workflow: upstream's `tests.yml` (`lobster-roll.yml` does not exist yet), plus pyright, which
+`lobster-roll.yml` will run. Same Mac as above. `gh run list` showed no run for the push. The venv
+now also has pyserial 3.5 and pyright 1.1.414.
+
+| Job | Result |
+|---|---|
+| lint | passed: `ruff check .` (ruff 0.17.5), all checks passed |
+| pyright | passed: `.venv/bin/pyright` (1.1.414, standard mode, `lobster_roll/` and `tests/lr_tests/`), 0 errors, 0 warnings |
+| test (macos-latest) | passed: `QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests`, 250 tests OK (5 skipped, 1 expected failure), 8 min 30 s. Python 3.13 |
+| test (ubuntu-latest) | not run: no Linux or Docker on this Mac |
+| test (windows-latest) | not run: no Windows |
+| negpy | not re-run: `vendor/negpy` is unchanged since `e997fc8`, where it passed |

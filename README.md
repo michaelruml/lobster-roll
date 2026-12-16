@@ -14,6 +14,9 @@
   [NegPy](https://github.com/marcinz606/NegPy) engine by marcinz606. All their copyright notices and
   the third-party notices in `vendor/negpy/NOTICE.md` are kept.
 - **Platforms:** macOS first. Linux is kept portable. Windows is out of scope for now.
+- **Run:** set up the venv as in DumbConvert's *Run from source* steps below, then double-click
+  `run-lobster-roll.command` (or `.venv/bin/python -m lobster_roll`). Lobster Roll keeps its settings,
+  session, recovery file and log in its own `Lobster Roll` folder, apart from an installed DumbConvert.
 
 ---
 

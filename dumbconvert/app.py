@@ -5287,7 +5287,14 @@ class MainWindow(QMainWindow):
         except OSError:
             version = ""
         from . import __version__
-        about = QLabel(f"{APP_NAME} {__version__} converts with the NegPy engine{' ' + version if version else ''}. "
+        name = f"{APP_NAME} {__version__}"
+        try:                                     # LOBSTER-ROLL HOOK: about
+            import lobster_roll
+            if APP_NAME == lobster_roll.APP_NAME:
+                name = f"{APP_NAME} {lobster_roll.__version__}, built on DumbConvert {__version__},"
+        except ImportError:
+            pass
+        about = QLabel(f"{name} converts with the NegPy engine{' ' + version if version else ''}. "
                        "Free software under the GPLv3 licence.")
         about.setObjectName("rollSub")
         about.setWordWrap(True)

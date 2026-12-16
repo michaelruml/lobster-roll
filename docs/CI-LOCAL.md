@@ -30,3 +30,19 @@ Workflow: upstream's `tests.yml` (`lobster-roll.yml` does not exist yet). Same M
 | test (ubuntu-latest) | not run: no Linux or Docker on this Mac |
 | test (windows-latest) | not run: no Windows |
 | negpy | not re-run: `vendor/negpy` is unchanged since `e997fc8`, where it passed |
+
+## 2026-12-16, commit `aa87bc1` (vendored NegPy capture layer)
+
+Workflow: upstream's `tests.yml` (`lobster-roll.yml` does not exist yet). Same Mac as above.
+`gh run list` showed no run for the push. The venv also has `vendor/negpy-capture[camera]`
+installed (gphoto2 2.6.4), as the README now says. Upstream's `tests.yml` does not install it, so
+under that workflow `lr_tests.test_vendored_capture` would fail on import; `lobster-roll.yml`
+(the CI task) installs it.
+
+| Job | Result |
+|---|---|
+| lint | passed: `ruff check .` (ruff 0.17.5), all checks passed. `vendor/` is excluded, as before |
+| test (macos-latest) | passed: `QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests`, 250 tests OK (5 skipped, 1 expected failure), 8 min 22 s. Includes the 3 new `lr_tests.test_vendored_capture` tests. Python 3.13 |
+| test (ubuntu-latest) | not run: no Linux or Docker on this Mac |
+| test (windows-latest) | not run: no Windows |
+| negpy | not re-run: `vendor/negpy` is unchanged since `e997fc8`, where it passed |

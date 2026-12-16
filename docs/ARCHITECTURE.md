@@ -1,0 +1,109 @@
+# Lobster Roll architecture
+
+How the repository is laid out, which part owns what, and how the parts talk to each other.
+For installing and running the app, see the [README](../README.md). For DumbConvert's own
+behaviour, see [details.md](details.md).
+
+Lobster Roll is DumbConvert with a capture side added. It drives **Robolobster**, the film
+transport (an ESP32-S3-Zero and two 28BYJ-48 steppers on ULN2003 boards, at two nips 203 mm
+apart, over USB-C), takes each frame with a tethered camera, and hands the finished roll to
+DumbConvert's converter. DumbConvert itself stays as close to upstream as possible, so its
+releases can be merged often.
+
+## Repository layout
+
+| Path | What it is | Who changes it |
+|---|---|---|
+| `dumbconvert/` | The upstream app (jiijii0/dumbconvert). Its own files change only through a few small hooks, each marked `# LOBSTER-ROLL HOOK: <name>` and checked by `tools/check_hooks.py`. | Upstream, through merges. Lobster Roll only at the marked hooks. |
+| `lobster_roll/` | The Lobster Roll package. Everything new goes here. | Lobster Roll. |
+| `lobster_roll/__main__.py` | The launcher, `python -m lobster_roll`. Gives the app its own name (so its data, session, recovery file and log live in a `Lobster Roll` folder), installs the hooks, then starts DumbConvert's `main()`. | Lobster Roll. |
+| `lobster_roll/prefs.py` | `settings()`: the only way `lobster_roll` code reads or writes preferences. Tests swap it for an isolated store. | Lobster Roll. |
+| `lobster_roll/device/` | The link to Robolobster: the transport (pyserial) and `RobolobsterClient`, the only code that knows the protocol. | Lobster Roll. |
+| `lobster_roll/camera/` | The camera interface and its backends: libgphoto2 (through `vendor/negpy-capture`) and a simulated camera. macOS-only code goes in `lobster_roll/camera/macos*`. | Lobster Roll. |
+| `lobster_roll/capture/` | The Capture tab, Manual mode, the Roll scan job, and `handoff.hand_over()`, which gives a finished roll to DumbConvert. | Lobster Roll. |
+| `lobster_roll/advance/` | Frame-advance strategies: how far to move the film to the next frame (fixed pitch, corrected from the camera image, and so on). | Lobster Roll. |
+| `lobster_roll/calibration/` | Film mm per step for each nip, the trim between them, backlash, and the wizards that measure them. | Lobster Roll. |
+| `lobster_roll/sim/` | `SimRobolobster`: a simulated Robolobster that speaks the same protocol as the firmware. Runs in-process for tests, or as a server with `python -m lobster_roll.sim`. | Lobster Roll. |
+| `protocol/` | The versioned Robolobster protocol: the spec, JSON Schemas and golden message examples. Firmware, client and simulator are all tested against it. | Lobster Roll. |
+| `firmware/` | The ESP-IDF project for the ESP32-S3-Zero. | Lobster Roll. |
+| `vendor/negpy/` | DumbConvert's own fork of NegPy (the conversion engine). Never edited here; updated only by merging DumbConvert. | Upstream (DumbConvert). |
+| `vendor/negpy-capture/` | NegPy 0.71.1's Qt-free capture layer (libgphoto2 camera and the simulated camera), pinned, as the package `negpy_capture`. `VENDORED.md` lists the source, the files and every local change. | Lobster Roll, from a single NegPy tag. |
+| `tests/` | DumbConvert's tests, unchanged. | Upstream. |
+| `tests/lr_tests/`, `tests/conformance/` | Lobster Roll's tests, and the protocol conformance tests. Never named after an app package: `unittest discover -s tests` puts `tests/` first on `sys.path`, so a `tests/lobster_roll/` folder would hide the real package. | Lobster Roll. |
+| `docs/` | `ARCHITECTURE.md` (this file), `UPSTREAM.md` (the merge procedure), `CI-LOCAL.md` (CI runs made on this Mac), and DumbConvert's own docs. | Both. |
+| `.github/workflows/lobster-roll.yml` | Lobster Roll's CI. Upstream's workflow files are left untouched and disabled on the fork. | Lobster Roll. |
+
+All of it is GPLv3. `LICENSE`, `vendor/negpy/LICENSE` and `vendor/negpy/NOTICE.md` are kept as they are.
+
+## How the parts talk
+
+```mermaid
+flowchart LR
+  UI["UI: Capture tab,<br/>Manual mode, Roll scan<br/>(lobster_roll.capture)"]
+
+  subgraph device["lobster_roll.device"]
+    CL["RobolobsterClient<br/>(protocol, ids, timeouts, events)"]
+    T{{"Transport<br/>pyserial serial_for_url"}}
+  end
+  UI --> CL --> T
+  T -- "/dev/cu.usbmodem…" --> HW["Robolobster<br/>(firmware/)"]
+  T -- "socket://" --> NET["SimRobolobster server<br/>(python -m lobster_roll.sim)<br/>or QEMU"]
+  T -- "rfc2217://" --> WOK["Wokwi"]
+  T -- "loop://" --> SIM["SimRobolobster<br/>in-process (tests)"]
+
+  subgraph camera["lobster_roll.camera"]
+    CI{{"Camera interface"}}
+    GP["gphoto backend<br/>(negpy_capture.gphoto)"]
+    SC["Simulated camera<br/>(negpy_capture.simulated)"]
+  end
+  UI --> CI
+  CI --> GP --> CAM["Camera over USB<br/>(libgphoto2)"]
+  CI --> SC
+
+  UI -- "finished roll folder" --> HO["lobster_roll.capture.handoff<br/>hand_over()"]
+  HO --> AR["dumbconvert MainWindow.add_rolls(list[Path])"]
+```
+
+- **Robolobster.** `RobolobsterClient` is the only code that knows the protocol; the UI sees
+  film-level calls (move, stop, status) and events. The transport is pyserial's
+  `serial_for_url`, so one class reaches the real device (`/dev/cu.usbmodem…`), QEMU or the
+  simulator server (`socket://`), Wokwi (`rfc2217://`) and the in-process simulator used by tests
+  (`loop://`). Only the URL differs. The protocol is defined in `protocol/`; the firmware, the
+  client and the simulator are each tested against its golden messages.
+- **Camera.** The UI talks to one camera interface. The gphoto backend wraps
+  `negpy_capture.gphoto` (libgphoto2: live view, exposure settings, RAW stills). The simulated
+  camera stands in for it in tests and on a Mac with no camera attached.
+- **Hand-off to Convert.** A Roll scan writes its frames into one roll folder, named so that
+  file-name order is frame order. When the roll is finished, `lobster_roll.capture.handoff.hand_over()`
+  passes that folder to `MainWindow.add_rolls([folder])`, the same entry point as dropping a
+  folder on the window. DumbConvert analyses a roll's colour from all its frames at once, so the
+  roll is handed over whole, not frame by frame. Anything in the folder that is not a frame (the
+  flat field, retakes, live-view images) goes into a subfolder, because every image directly in
+  the folder becomes a frame.
+- **Threads.** Camera and serial work run on their own threads and never call the NegPy engine;
+  rendering stays on DumbConvert's existing pools.
+
+## Film path
+
+The film travels left to right through two transport sections (nips), each a driven roller with
+O-rings on the film edges and a sprung pinch roller. The two sections sit **203.0 mm apart**
+(measured from the model). Neither has a film sensor, so the device only knows the steps it has
+commanded.
+
+A 6-frame strip of 35 mm film is 228 mm long (6 × 38 mm). Moving through the holder:
+
+- **frames 1–3:** the strip is held and moved by the first section alone;
+- **between frames 3 and 4:** both sections hold it, for about 25 mm of travel (228 − 203,
+  calculated);
+- **frames 4–6:** the second section alone moves it.
+
+This hand-over from one section to the other is the normal case for cut film, not an edge case,
+so the frame-advance strategies and calibration must handle it on every strip. A strip shorter
+than 203 mm cannot cross from one section to the other.
+
+## Platform policy
+
+- **macOS** is the platform for v0.
+- **Linux** is kept portable: no macOS-only import at module top level anywhere outside
+  `lobster_roll/camera/macos*`. CI runs the tests on Linux too.
+- **Windows** is out of scope for now.

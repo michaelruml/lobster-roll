@@ -57,6 +57,10 @@ jobs:
       - name: Lint
         run: ruff check .
 
+      # Every `# LOBSTER-ROLL HOOK: <name>` in DumbConvert's files is still there (docs/UPSTREAM.md).
+      - name: Hooks
+        run: python tools/check_hooks.py
+
       # pyrightconfig.json names the local .venv, which does not exist here: point pyright at
       # the interpreter the packages were installed into instead.
       - name: Type checks

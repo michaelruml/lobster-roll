@@ -5,13 +5,18 @@
 # (both ESP-IDF profiles) and runs its host unit tests; the firmware-qemu job runs the protocol
 # conformance suite against the uart build in Espressif QEMU. The Wokwi simulation runs nightly in
 # wokwi.yml instead, because of its CI-minute quota. A later phase adds the Linux-portability job here.
+# The macOS test job does not run on push or pull request: GitHub's macOS arm64 runners are often
+# unavailable, and a job that is never picked up fails the whole run. It runs nightly and by hand;
+# the phase gates run the same tests on the Mac (docs/CI-LOCAL.md).
 name: Lobster Roll
 
 on:
   pull_request:
   push:
     branches: [main]
-  workflow_dispatch:               # start it by hand from the Actions tab
+  workflow_dispatch:               # start it by hand from the Actions tab (Linux and macOS)
+  schedule:
+    - cron: "47 3 * * *"           # nightly macOS test job only; wokwi.yml has 02:17
 
 concurrency:                       # a newer push to the same pull request stops the older run
   group: lobster-roll-${{ github.ref }}
@@ -23,16 +28,17 @@ jobs:
     strategy:
       fail-fast: false             # see every platform's result, not just the first failure
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        # push / pull request: Linux only; nightly: macOS only; by hand: both.
+        os: ${{ fromJSON(github.event_name == 'schedule' && '["macos-latest"]' || github.event_name == 'workflow_dispatch' && '["macos-latest", "ubuntu-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 40 }}
     env:
       QT_QPA_PLATFORM: offscreen   # no screen on the build machines
       PYTHONUNBUFFERED: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"   # as the README's setup
           cache: pip
@@ -99,13 +105,14 @@ jobs:
     # NegPy's own tests, for the copy in vendor/negpy that DumbConvert changes, as upstream's
     # tests.yml runs them. Linux x86-64 is the one platform where its OpenCV comparisons and
     # recorded pins apply (elsewhere they skip).
+    if: github.event_name != 'schedule'   # the nightly run is the macOS test job only
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: vendor/negpy/negpy_core
@@ -119,6 +126,7 @@ jobs:
     # The Robolobster firmware (firmware/README.md): both ESP-IDF build profiles, then the host unit
     # tests of the pure-C components. Everything runs inside Espressif's image, at the ESP-IDF
     # release the firmware is developed with; it also has the host compiler and CMake the tests need.
+    if: github.event_name != 'schedule'   # the nightly run is the macOS test job only
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: espressif/idf:v5.5.7
@@ -127,7 +135,7 @@ jobs:
         shell: bash
         working-directory: firmware
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # The image's entrypoint (which loads ESP-IDF's environment) does not run for a job's steps,
       # so each step loads it itself. The first build fetches espressif/esp_tinyusb from the ESP
@@ -150,7 +158,7 @@ jobs:
           cmake --build build-host
           ctest --test-dir build-host --output-on-failure
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: robolobster-firmware
           path: |
@@ -163,6 +171,7 @@ jobs:
     # Espressif QEMU, whose UART0 is a TCP socket (tools/run_qemu.sh, firmware/README.md). QEMU has
     # no USB and no GPIO, so this covers the protocol core, the motion planner, the executor and the
     # step timer, not the coils or the product's USB link.
+    if: github.event_name != 'schedule'   # the nightly run is the macOS test job only
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: espressif/idf:v5.5.7
@@ -170,7 +179,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Espressif's QEMU and the shared libraries it links against.
       - name: Install QEMU

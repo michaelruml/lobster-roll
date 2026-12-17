@@ -118,3 +118,14 @@ Python 3.13).
 The `uart` firmware in QEMU on this Mac (not a CI job, for the record): 23 of the 36 applicable
 conformance tests pass, the 13 that move fail with the firmware's `TIMEOUT` fault, because QEMU's
 timers on macOS fire only to the millisecond (firmware/README.md, *QEMU*).
+
+## 2026-12-17: macOS tests run locally at each phase gate, on GitHub only nightly or by hand
+
+GitHub's macOS arm64 runners were often unavailable: `test (macos-latest)` sat in the queue for about
+15 minutes, ended "not acquired by Runner of type hosted", and marked every push run as failed. The job
+no longer runs on push or pull request. On GitHub it runs nightly (03:47 UTC, `schedule`) and by hand
+(`workflow_dispatch`, which runs Linux and macOS), with a 30-minute limit. `test (ubuntu-latest)`,
+`firmware`, `firmware-qemu` and `negpy` still run on every push.
+
+The macOS tests run on the Mac at every phase gate: the playbook runner runs `unittest` (the whole
+suite, offscreen), `ruff check .` and `pyright` before it starts the next phase.

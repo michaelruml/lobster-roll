@@ -1,0 +1,11 @@
+# config: the film-level settings (protocol/SPEC.md §5.10) and their NVS storage.
+# rl_config.c (defaults, keys, ranges) is pure C and also builds on the host for the tests;
+# rl_config_nvs.c (load and save) is ESP-IDF only.
+if(ESP_PLATFORM)
+    idf_component_register(SRCS "rl_config.c" "rl_config_nvs.c"
+                           INCLUDE_DIRS "include"
+                           PRIV_REQUIRES nvs_flash)
+else()
+    add_library(config STATIC rl_config.c)
+    target_include_directories(config PUBLIC include)
+endif()

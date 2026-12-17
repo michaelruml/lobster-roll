@@ -1,0 +1,13 @@
+# Profile "uart": the protocol on UART0 at 115200 baud, for QEMU (and a bench UART adapter).
+# QEMU's serial port is UART0, reached from the host as a TCP socket.
+
+CONFIG_ROBOLOBSTER_TRANSPORT_UART0=y
+
+# Emulation has no real motors, so the pin map counts as verified and motion is allowed.
+CONFIG_ROBOLOBSTER_PINMAP_VERIFIED=y
+
+# UART0 carries the NDJSON protocol, so the application log is switched off: log lines would land
+# in the protocol stream. (The ROM and bootloader still print at reset; hosts resynchronise on the
+# next newline and wait for the `boot` event, SPEC §1 and §4.)
+CONFIG_ESP_CONSOLE_NONE=y
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y

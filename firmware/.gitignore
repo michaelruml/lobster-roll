@@ -1,0 +1,6 @@
+# Build folders of both profiles, and anything idf.py generates outside them
+build/
+build-*/
+sdkconfig
+sdkconfig.old
+managed_components/

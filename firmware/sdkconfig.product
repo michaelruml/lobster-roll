@@ -1,0 +1,12 @@
+# Profile "product": the real Robolobster. The protocol runs over TinyUSB CDC-ACM on the USB-OTG
+# peripheral (USB-C), with the "Robolobster" descriptors (SPEC §11).
+#
+# Do NOT set CONFIG_ROBOLOBSTER_PINMAP_VERIFIED here before phase 11 has applied the bench results
+# to main/board_config.h: until then the product build reports "unverified" and refuses motion.
+
+CONFIG_ROBOLOBSTER_TRANSPORT_USB_CDC=y
+
+# TinyUSB owns the USB PHY, so the console stays on UART0 (GPIO 43/44, bench adapter only) and the
+# secondary console on the USB-Serial-JTAG is switched off.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

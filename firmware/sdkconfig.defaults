@@ -1,0 +1,26 @@
+# Settings shared by every Robolobster build profile. The profile files (sdkconfig.product,
+# sdkconfig.uart) are layered on top:
+#   -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.<profile>"
+
+CONFIG_IDF_TARGET="esp32s3"
+
+# Waveshare ESP32-S3-Zero: 4 MB flash (LH-AIO §1)
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# Radio: Wi-Fi and Bluetooth are never started (SPEC §9). Nothing calls esp_wifi_init(); BT is off
+# in the build.
+CONFIG_BT_ENABLED=n
+
+# Firmware health (SPEC §9): the task watchdog guards the motion and transport tasks, and a
+# watchdog reset reboots the device (boot reason "wdt").
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=2
+
+# Brown-out detection reboots the device (boot reason "brownout"), so the app can say that the USB
+# port could not supply enough current (about 0.5 A peak, est., LH-AIO §1).
+CONFIG_ESP_BROWNOUT_DET=y
+
+# Pin map stays unverified (motion refused with NOT_CONFIGURED) until the bench session (phase 11).
+# CONFIG_ROBOLOBSTER_PINMAP_VERIFIED is not set

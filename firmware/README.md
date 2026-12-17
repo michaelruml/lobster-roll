@@ -1,6 +1,94 @@
 # Robolobster firmware
 
-The ESP-IDF project for the Robolobster: an ESP32-S3-Zero that drives two 28BYJ-48 steppers through
-ULN2003 boards and talks to Lobster Roll over USB-C.
+The ESP-IDF project for the Robolobster: a Waveshare ESP32-S3-Zero that drives two 28BYJ-48
+steppers through ULN2003 boards and talks to Lobster Roll over USB-C. It speaks the protocol in
+[`protocol/SPEC.md`](../protocol/SPEC.md). See also [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
 
-Empty for now. Later phases fill it in. See [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
+Status: the project skeleton. The board facts, settings, half-step sequencer and coil HAL are in
+place; the motion planner, protocol, safety rules and transports are filled in by the remaining
+tasks of LOBSTER-ROLL-04. Nothing has run on real hardware yet.
+
+## Layout
+
+| Path | What it is | ESP-IDF? |
+|---|---|---|
+| `main/board_config.h` | The board facts: GPIO map, the unknown pin order and coil directions, `BOARD_PINMAP_VERIFIED` | yes |
+| `main/Kconfig.projbuild` | The `Robolobster` menu: pin map verified, transport, USB VID/PID, hardware revision | yes |
+| `main/main.c` | Boot: coils off first, then settings | yes |
+| `components/rl_hal/` | GPIO and step-timer interface (the eight driver inputs, a gptimer) | yes |
+| `components/stepper/` | Half-step sequencer for one ULN2003 channel | pure C |
+| `components/motion/` | Trapezoidal planner in mm, two-nip coordinator, lead, pre-tension, forward finish | pure C |
+| `components/protocol/` | NDJSON parser and replies (cJSON) | pure C |
+| `components/safety/` | Keep-alive, move cap and time limit, tension cap, e-stop latch, coils-off rule | pure C |
+| `components/transport/` | TinyUSB CDC-ACM or UART0 behind one interface | yes |
+| `components/config/` | Settings (`pitch_mm`, speeds, `backlash_mm`, `pretension_mm`, `lead_pct`, the opaque `calib` block) and their NVS storage | pure C, NVS part ESP-IDF |
+
+The pure-C components have no ESP-IDF dependency: their `CMakeLists.txt` registers an ESP-IDF
+component inside `idf.py` and a plain CMake library otherwise, so the host unit tests
+(`test/host/`) can build them with the Mac's own compiler.
+
+The HAL component is called `rl_hal`, not `hal`: ESP-IDF already has a component named `hal`, and a
+project component of the same name would replace it and break the build.
+
+## Build profiles
+
+| Profile | Files | Protocol on | Pin map |
+|---|---|---|---|
+| `product` | `sdkconfig.defaults` + `sdkconfig.product` | TinyUSB CDC-ACM on the USB-C port, product string "Robolobster" | unverified until phase 11 |
+| `uart` | `sdkconfig.defaults` + `sdkconfig.uart` | UART0, 115200 baud, for QEMU | verified (emulation only) |
+
+`BOARD_PINMAP_VERIFIED` follows `CONFIG_ROBOLOBSTER_PINMAP_VERIFIED` (default `n`). While it is 0
+the device reports `"unverified"` in the `hello` caps and refuses `move`, `advance` and `tension`
+with `NOT_CONFIGURED` (SPEC §3.1). Only the bench session (phase 11) may set it for `product`, after
+it has written the measured pin order and directions into `main/board_config.h`.
+
+In the `uart` build UART0 carries the protocol, so the application log is switched off. The ROM
+still prints a few lines at reset; the host resynchronises on the next newline.
+
+## Toolchain
+
+ESP-IDF v5.x (developed with v5.5.7), target `esp32s3`, C. Either:
+
+- **Native:** follow Espressif's
+  [installation guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.7/esp32s3/get-started/),
+  e.g. `git clone -b v5.5.7 --recursive https://github.com/espressif/esp-idf.git` then
+  `./esp-idf/install.sh esp32s3` and `. ./esp-idf/export.sh`. (`install.sh` needs a Python whose
+  `venv` module works; if `ensurepip` fails, create the environment with
+  `uv venv --seed --managed-python --python 3.13 <IDF_TOOLS_PATH>/python_env/idf5.5_py3.13_env`
+  and run `python esp-idf/tools/idf_tools.py install-python-env` again.)
+- **Docker:** prefix each command below with
+  `docker run --rm -v "$PWD":/project -w /project espressif/idf:v5.5.7`.
+
+## Build
+
+From this folder:
+
+```sh
+idf.py -B build-product -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.product" build
+idf.py -B build-uart    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.uart"    build
+```
+
+Each profile keeps its generated `sdkconfig` inside its build folder (`CMakeLists.txt` sets
+`SDKCONFIG`), so the two never overwrite each other. To change a setting for one build, run
+`idf.py -B build-product menuconfig`; to change it for good, edit the profile file and delete the
+build folder.
+
+The firmware version (`fw` in `hello`) is `PROJECT_VER` in `CMakeLists.txt`.
+
+## Flash
+
+The ESP32-S3-Zero has no USB-to-UART chip: flashing goes over its native USB port. Once the
+`product` firmware runs, that port is the Robolobster's CDC-ACM device and no longer the ROM's
+serial/JTAG port, so put the board in download mode first: hold **BOOT**, press and release
+**RESET** (or plug the cable in while holding BOOT), then release BOOT. Then:
+
+```sh
+idf.py -B build-product -p /dev/cu.usbmodem<NNN> flash
+```
+
+Press **RESET** afterwards if the board does not restart on its own. `idf.py -B build-product
+monitor` does not show the log in the `product` build: the console is on UART0 (GPIO 43/44), which
+needs a 3.3 V USB-UART adapter.
+
+Never flash the `uart` build to a real board: it treats the pin map as verified and would drive the
+motors with guessed coil sequences, which buzz them or turn them the wrong way.

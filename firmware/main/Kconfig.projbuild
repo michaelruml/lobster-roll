@@ -1,0 +1,55 @@
+menu "Robolobster"
+
+    config ROBOLOBSTER_PINMAP_VERIFIED
+        bool "Pin map and coil directions verified on the bench"
+        default n
+        help
+            Sets BOARD_PINMAP_VERIFIED in main/board_config.h. While it is off, the pin-to-IN order
+            and the coil direction of each stepper are unmeasured guesses: the device reports
+            "unverified" in the hello caps and refuses move, advance and tension with
+            NOT_CONFIGURED (protocol/SPEC.md §3.1).
+
+            sdkconfig.uart (QEMU) turns it on for emulation. sdkconfig.product may turn it on only
+            once phase 11 has applied the bench results to board_config.h.
+
+    choice ROBOLOBSTER_TRANSPORT
+        prompt "Protocol transport"
+        default ROBOLOBSTER_TRANSPORT_USB_CDC
+        help
+            The link that carries the NDJSON protocol (protocol/SPEC.md §1).
+
+        config ROBOLOBSTER_TRANSPORT_USB_CDC
+            bool "TinyUSB CDC-ACM on USB-OTG (product)"
+
+        config ROBOLOBSTER_TRANSPORT_UART0
+            bool "UART0 (QEMU and bench adapters)"
+    endchoice
+
+    config ROBOLOBSTER_UART_BAUD
+        int "UART0 baud rate"
+        depends on ROBOLOBSTER_TRANSPORT_UART0
+        default 115200
+
+    config ROBOLOBSTER_USB_VID
+        hex "USB vendor ID"
+        depends on ROBOLOBSTER_TRANSPORT_USB_CDC
+        default 0x303A
+        help
+            To be decided (protocol/SPEC.md §11): 0x303A with a PID from Espressif, or 0x1209 from
+            pid.codes. Until then, Espressif's TinyUSB default.
+
+    config ROBOLOBSTER_USB_PID
+        hex "USB product ID"
+        depends on ROBOLOBSTER_TRANSPORT_USB_CDC
+        default 0x4001
+        help
+            Espressif's TinyUSB default for a device with one CDC interface (0x4000 | CDC bit),
+            until the PID decision (protocol/SPEC.md §11).
+
+    config ROBOLOBSTER_HW_REV
+        string "Hardware revision"
+        default "AIO-A"
+        help
+            Reported as `hw` in the hello reply.
+
+endmenu

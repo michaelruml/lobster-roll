@@ -127,6 +127,13 @@ This hand-over from one section to the other is the normal case for cut film, no
 so the frame-advance strategies and calibration must handle it on every strip. A strip shorter
 than 203 mm cannot cross from one section to the other.
 
+`lobster_roll/advance/strip.py` turns this into rules: each section needs about 6 mm of film to
+grip (estimated), so a strip plus its leader must be at least **215 mm** (calculated) or it is
+refused; 215–228 mm crosses with little margin and gets a warning; **228 mm** and more is fine.
+Every default 120 strip (2–4 frames) is shorter, so it needs clear leader spliced to its front:
+215 mm minus the strip, rounded up to 10 mm. The first frame then sits the leader plus half a
+frame from the leading edge.
+
 ## Platform policy
 
 - **macOS** is the platform for v0.

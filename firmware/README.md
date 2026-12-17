@@ -4,9 +4,9 @@ The ESP-IDF project for the Robolobster: a Waveshare ESP32-S3-Zero that drives t
 steppers through ULN2003 boards and talks to Lobster Roll over USB-C. It speaks the protocol in
 [`protocol/SPEC.md`](../protocol/SPEC.md). See also [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
 
-Status: the project skeleton. The board facts, settings, half-step sequencer and coil HAL are in
-place; the motion planner, protocol, safety rules and transports are filled in by the remaining
-tasks of LOBSTER-ROLL-04. Nothing has run on real hardware yet.
+Status: the board facts, settings, half-step sequencer, coil HAL and the motion planner are in
+place, the planner with host unit tests; the protocol, safety rules and transports are filled in by
+the remaining tasks of LOBSTER-ROLL-04. Nothing has run on real hardware yet.
 
 ## Layout
 
@@ -74,6 +74,22 @@ Each profile keeps its generated `sdkconfig` inside its build folder (`CMakeList
 build folder.
 
 The firmware version (`fw` in `hello`) is `PROJECT_VER` in `CMakeLists.txt`.
+
+## Host unit tests
+
+The pure-C components are tested on the host with [Unity](https://github.com/ThrowTheSwitch/Unity),
+no board and no ESP-IDF target needed. From this folder:
+
+```sh
+cmake -S test/host -B build-host
+cmake --build build-host
+ctest --test-dir build-host --output-on-failure
+```
+
+Unity comes from the ESP-IDF checkout when `IDF_PATH` is set (after `export.sh`), otherwise CMake
+fetches it from GitHub. The motion tests (`test/host/test_motion.c`) check the planner against the
+simulator's numbers (`lobster_roll/sim/robolobster.py`) at the default settings: a 38 mm move
+reports `eta_ms` 6634 and `moved_mm` 38.004 at the built-in 102.2 half-steps per mm.
 
 ## Flash
 

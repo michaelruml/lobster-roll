@@ -99,3 +99,22 @@ on the Mac (macOS 26.1, Apple Silicon, `.venv`, Python 3.13).
 | test (macos-latest) | passed on the Mac: `ruff check .` clean; hooks, all 2 in place; protocol film-level, 23 files checked; `pyright` 0 errors; unittest 462 tests OK (5 skipped, 1 expected failure), 8 min 36 s; conformance `loop://sim` 42 OK; conformance `socket://localhost:5555` 42 OK (5 skipped) |
 | test (ubuntu-latest) | passed on GitHub |
 | negpy | passed on GitHub |
+
+## 2026-12-17, commit `a0fa299` (the `firmware-qemu` job)
+
+Workflow: `lobster-roll.yml`, run 49984486065. `firmware`, `firmware-qemu`, `test (ubuntu-latest)` and
+`negpy` passed on GitHub. `test (macos-latest)` sat queued without a runner and was cancelled (GitHub's
+macOS arm64 capacity, as before), so its steps were run on the Mac (macOS 26.1, Apple Silicon, `.venv`,
+Python 3.13).
+
+| Job | Result |
+|---|---|
+| firmware-qemu | passed on GitHub in 3 min 54 s (`espressif/idf:v5.5.7`, Python 3.12.3): QEMU `esp_develop_9.2.2_20260417` from `idf_tools.py`; `tools/run_qemu.sh` built `uart`, merged the image and saw `boot`; conformance over `socket://localhost:5555` 42 tests in 93 s, 36 OK, 6 skipped (the usual non-simulator skips). The trial before it (run 49982446268, branch `qemu-ci-trial`, since deleted) had the same 36 OK without `-icount` and 5 motion failures with `-icount shift=auto` |
+| firmware | passed on GitHub |
+| test (macos-latest) | passed on the Mac: `ruff check .` clean; hooks, all 2 in place; protocol film-level, 23 files checked; `pyright` 0 errors; unittest 462 tests OK (5 skipped, 1 expected failure), 8 min 42 s; conformance `loop://sim` 42 OK; conformance against `python -m lobster_roll.sim --tcp` 42 OK (5 skipped; port 5556 on the Mac) |
+| test (ubuntu-latest) | passed on GitHub |
+| negpy | passed on GitHub |
+
+The `uart` firmware in QEMU on this Mac (not a CI job, for the record): 23 of the 36 applicable
+conformance tests pass, the 13 that move fail with the firmware's `TIMEOUT` fault, because QEMU's
+timers on macOS fire only to the millisecond (firmware/README.md, *QEMU*).

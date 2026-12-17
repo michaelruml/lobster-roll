@@ -19,6 +19,8 @@
   `vendor/negpy-capture/VENDORED.md`), then double-click
   `run-lobster-roll.command` (or `.venv/bin/python -m lobster_roll`). Lobster Roll keeps its settings,
   session, recovery file and log in its own `Lobster Roll` folder, apart from an installed DumbConvert.
+- **Cameras:** which bodies work, the USB mode each brand needs, and what to do when macOS holds the
+  camera: [docs/CAMERAS.md](docs/CAMERAS.md).
 - **Without hardware:** `LOBSTER_ROLL_SIMULATE=1 .venv/bin/python -m lobster_roll` runs the app on the
   simulated Robolobster; see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 - **Checks:** with `requirements-dev.txt` installed, `.venv/bin/ruff check .` lints everything outside

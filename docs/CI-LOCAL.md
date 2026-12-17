@@ -85,3 +85,17 @@ piled up. `tests/lr_tests/__init__.py` now removes `support.TMP` when the test p
 | Job | Result |
 |---|---|
 | test (macos-latest) | run on the Mac: `ruff check .` clean; `pyright` 0 errors; unittest 304 tests OK (5 skipped, 1 expected failure, all upstream); no scratch folder left afterwards |
+
+## 2026-12-17, commit `cf051b3` (the `firmware` job)
+
+Workflow: `lobster-roll.yml`, run 49975138962. `firmware`, `test (ubuntu-latest)` and `negpy` passed
+on GitHub. `test (macos-latest)` failed again before it started: "The job was not acquired by Runner
+of type hosted even after multiple attempts" (GitHub's macOS arm64 capacity). So its steps were run
+on the Mac (macOS 26.1, Apple Silicon, `.venv`, Python 3.13).
+
+| Job | Result |
+|---|---|
+| firmware | passed on GitHub in 3 min 19 s (`espressif/idf:v5.5.7`): `product` build (`robolobster.bin` 0x4d740 bytes) and `uart` build (0x48ec0 bytes), no compiler warnings, esp_tinyusb 3.0.1 fetched from the registry; host unit tests 5/5 suites passed (`test_motion`, `test_safety`, `test_protocol`, `test_golden`, `test_executor`); artefact `robolobster-firmware` (355 KB, `build-product/robolobster.bin`, `build-uart/robolobster.bin`) |
+| test (macos-latest) | passed on the Mac: `ruff check .` clean; hooks, all 2 in place; protocol film-level, 23 files checked; `pyright` 0 errors; unittest 462 tests OK (5 skipped, 1 expected failure), 8 min 36 s; conformance `loop://sim` 42 OK; conformance `socket://localhost:5555` 42 OK (5 skipped) |
+| test (ubuntu-latest) | passed on GitHub |
+| negpy | passed on GitHub |

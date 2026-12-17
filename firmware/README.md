@@ -103,6 +103,12 @@ otherwise CMake fetches them from GitHub at the same releases.
 
 `device_fixture.c` runs the core on a virtual clock with a fake host and a fake step executor.
 
+### CI
+
+The `firmware` job in `.github/workflows/lobster-roll.yml` runs the two builds above and the host
+unit tests inside `espressif/idf:v5.5.7`. It uploads `build-product/*.bin` and `build-uart/*.bin` as
+the artefact `robolobster-firmware`.
+
 ### How the glue drives the protocol core
 
 `components/protocol/include/protocol.h` is the contract for the ESP-IDF glue: `proto_init()` at

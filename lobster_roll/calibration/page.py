@@ -48,7 +48,7 @@ from lobster_roll.capture.page import _Tinted
 from lobster_roll.device import protocol as p
 from lobster_roll.device.client import DeviceCommandError, DeviceDisconnectedError, DeviceError, RobolobsterClient
 
-__all__ = ["SAVE_TEXT", "CalibrationDialog", "failure_text", "parse_mm"]
+__all__ = ["SAVE_TEXT", "CalibrationDialog", "DeviceDialog", "MmField", "failure_text", "parse_mm"]
 
 log = logging.getLogger("lobster_roll.calibration.page")
 
@@ -84,7 +84,7 @@ def failure_text(e: object, then: str) -> str:
     return f"{why} {then}"
 
 
-class _MmField(QWidget):
+class MmField(QWidget):
     """A distance typed in mm: the text field with "mm" beside it, as the Export dialog's fields carry
     their unit."""
 
@@ -115,7 +115,61 @@ class _MmField(QWidget):
         return value
 
 
-class CalibrationDialog(QDialog):
+class DeviceDialog(QDialog):
+    """A dialog that talks to the Robolobster on a device thread of its own (the Calibration dialog and
+    Check Calibration's): `_run(signal, job)` runs `job(client)` there and emits `signal(token, result)`;
+    `_token` is bumped by Cancel, so a reply that comes back after it is dropped. The thread ends with
+    the dialog."""
+
+    def __init__(self, parent: QWidget | None, client: RobolobsterClient):
+        super().__init__(parent)
+        self.client = client
+        self._token = 0                           # bumped by Cancel, so a late reply is dropped
+        self._executor: concurrent.futures.ThreadPoolExecutor | None = None
+        self.finished.connect(self._shutdown)
+
+    def _run(self, signal, job: Callable[[RobolobsterClient], object]) -> None:
+        """Run `job(client)` on the dialog's device thread; its result (or the DeviceError) comes back
+        through `signal` with the token of the moment it was asked for."""
+        if self._executor is None:
+            self._executor = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="calibration")
+            app = QCoreApplication.instance()
+            if app is not None:
+                app.aboutToQuit.connect(self._shutdown)
+        token, client = self._token, self.client
+
+        def work():
+            try:
+                result: object = job(client)
+            except DeviceError as e:
+                result = e
+            except Exception as e:  # noqa: BLE001 — the device thread must survive any one failed call
+                log.exception("calibration device call failed")
+                result = DeviceError(str(e))
+            try:
+                signal.emit(token, result)
+            except RuntimeError:                  # the dialog was deleted with its window
+                pass
+        self._executor.submit(work)
+
+    def _shutdown(self, *_args) -> None:
+        executor, self._executor = self._executor, None
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    def _stop_film(self) -> None:
+        """Stop the film at once, ahead of the device thread (Cancel during a move)."""
+        threading.Thread(target=self._stop, args=(self.client,), name="calibration-stop", daemon=True).start()
+
+    @staticmethod
+    def _stop(client: RobolobsterClient) -> None:
+        try:
+            client.stop()
+        except DeviceError as e:
+            log.info("stop after Cancel failed: %s", e)
+
+
+class CalibrationDialog(DeviceDialog):
     """See the module doc. `client` is the connected Robolobster; `wizard` is made from the device's own
     settings when it is not given (tests may pass one)."""
 
@@ -127,18 +181,15 @@ class CalibrationDialog(QDialog):
     _written = Signal(int, object)                # token, the value stored or the error
 
     def __init__(self, parent: QWidget | None, client: RobolobsterClient, wizard: CalibrationWizard | None = None):
-        super().__init__(parent)
+        super().__init__(parent, client)
         self.setObjectName("calibrationDialog")
         self.setWindowTitle(TITLE)
         self.setMinimumWidth(520)
-        self.client = client
         self.wizard = wizard
         self.busy = ""                            # what the device thread is doing: "", "load", "move", "save"
         self.failed = False                       # a move failed: only Cancel is left
         self.texts: list[str] = []                # every title, text, label and hint shown (the wording test)
-        self._token = 0                           # bumped by Cancel, so a late reply is dropped
-        self._executor: concurrent.futures.ThreadPoolExecutor | None = None
-        self._inputs: dict[str, _MmField | QCheckBox] = {}
+        self._inputs: dict[str, MmField | QCheckBox] = {}
 
         self.title = QLabel("")
         self.title.setObjectName("calibTitle")
@@ -191,7 +242,6 @@ class CalibrationDialog(QDialog):
         self._loaded.connect(self._on_loaded)
         self._moved.connect(self._on_moved)
         self._written.connect(self._on_written)
-        self.finished.connect(self._shutdown)
 
         if wizard is None:
             self._show_reading()
@@ -200,35 +250,6 @@ class CalibrationDialog(QDialog):
             self._show_step()
 
     # --- The device thread ------------------------------------------------------------------------
-
-    def _run(self, signal, job: Callable[[RobolobsterClient], object]) -> None:
-        """Run `job(client)` on the dialog's device thread; its result (or the DeviceError) comes back
-        through `signal` with the token of the moment it was asked for."""
-        if self._executor is None:
-            self._executor = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="calibration")
-            app = QCoreApplication.instance()
-            if app is not None:
-                app.aboutToQuit.connect(self._shutdown)
-        token, client = self._token, self.client
-
-        def work():
-            try:
-                result: object = job(client)
-            except DeviceError as e:
-                result = e
-            except Exception as e:  # noqa: BLE001 — the device thread must survive any one failed call
-                log.exception("calibration device call failed")
-                result = DeviceError(str(e))
-            try:
-                signal.emit(token, result)
-            except RuntimeError:                  # the dialog was deleted with its window
-                pass
-        self._executor.submit(work)
-
-    def _shutdown(self, *_args) -> None:
-        executor, self._executor = self._executor, None
-        if executor is not None:
-            executor.shutdown(wait=False, cancel_futures=True)
 
     @staticmethod
     def _load(client: RobolobsterClient) -> tuple[object, ...]:
@@ -274,7 +295,7 @@ class CalibrationDialog(QDialog):
                 self._inputs[f.key] = box
                 self.texts.append(f.label)
             else:
-                field = _MmField(f)
+                field = MmField(f)
                 self.form.addRow(f.label, field)
                 self._inputs[f.key] = field
                 self.texts.append(f.label)
@@ -284,7 +305,7 @@ class CalibrationDialog(QDialog):
                 self.form.addRow("", hint)
                 self.texts.append(f.hint)
         self.form_box.setVisible(bool(fields))
-        first = next((w for w in self._inputs.values() if isinstance(w, _MmField)), None)
+        first = next((w for w in self._inputs.values() if isinstance(w, MmField)), None)
         if first is not None:
             first.edit.setFocus()
 
@@ -427,17 +448,9 @@ class CalibrationDialog(QDialog):
         """Cancel (or Esc, or closing the window): stop a move under way, and write nothing."""
         self._token += 1                          # whatever the device thread still answers is dropped
         if self.busy == "move":
-            client = self.client
-            threading.Thread(target=self._stop, args=(client,), name="calibration-stop", daemon=True).start()
+            self._stop_film()
         self.busy = ""
         wiz = self.wizard
         if wiz is not None and not wiz.finished:
             wiz.cancel()
         super().reject()
-
-    @staticmethod
-    def _stop(client: RobolobsterClient) -> None:
-        try:
-            client.stop()
-        except DeviceError as e:
-            log.info("stop after Cancel failed: %s", e)

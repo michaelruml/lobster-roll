@@ -39,9 +39,10 @@ THRESHOLD = 0.01           # mean absolute difference (0..1) under which the ima
 JAM_TEXT = "The image did not move: the film may be jammed or slipping."
 
 
-def grey(image: Any) -> np.ndarray | None:
-    """`image` as a float array (h, w), 0..1, shrunk to `SIZE` pixels across. A `QImage`, or a numpy
-    array (h, w) or (h, w, channels) of 0..255 integers or 0..1 floats. None for no image."""
+def grey(image: Any, size: int | None = SIZE) -> np.ndarray | None:
+    """`image` as a float array (h, w), 0..1, shrunk to `size` pixels across (None: full size). A
+    `QImage`, or a numpy array (h, w) or (h, w, channels) of 0..255 integers or 0..1 floats. None for no
+    image."""
     if image is None:
         return None
     if isinstance(image, np.ndarray):
@@ -56,7 +57,7 @@ def grey(image: Any) -> np.ndarray | None:
             return None
     if a.ndim != 2 or a.size == 0:
         return None
-    return _shrink(a)
+    return a if size is None else _shrink(a, size)
 
 
 def _qimage_grey(image: Any) -> np.ndarray | None:
@@ -70,10 +71,10 @@ def _qimage_grey(image: Any) -> np.ndarray | None:
     return rows[:, :w].astype(np.float32) / 255.0
 
 
-def _shrink(a: np.ndarray) -> np.ndarray:
-    """Block means, `SIZE` blocks across (fewer for a smaller image), square blocks."""
+def _shrink(a: np.ndarray, size: int = SIZE) -> np.ndarray:
+    """Block means, `size` blocks across (fewer for a smaller image), square blocks."""
     h, w = a.shape
-    block = max(1, w // SIZE)
+    block = max(1, w // size)
     hh, ww = h // block * block, w // block * block
     if hh == 0 or ww == 0:
         return a

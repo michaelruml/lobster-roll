@@ -14,7 +14,8 @@ object; the client's own callbacks (`on_event`, `on_disconnect`, on its reader t
 Nothing starts until the first Connect: a window that never shows the Capture tab runs no thread and
 opens no device.
 
-Calibrate… opens the Calibration dialog (`lobster_roll.calibration.page`) on the same client; it runs
+Calibrate… opens the Calibration dialog (`lobster_roll.calibration.page`) on the same client, Check
+Calibration… the check dialog (`check_page`) on the client and the camera worker's live view; each runs
 its own moves while it is open and window-modal.
 
 The words follow the page's rule: the film moves, never a motor; tension is not a control.
@@ -33,7 +34,14 @@ from PySide6.QtCore import QCoreApplication, QObject, Signal
 from PySide6.QtWidgets import QDialog, QFileDialog, QLabel, QPushButton, QWidget
 
 from lobster_roll import DEVICE_NAME, prefs, simulating
-from lobster_roll.advance.strategy import DEFAULT_PRESET, PRESETS, preset_pitch_mm, selected_preset
+from lobster_roll.advance.strategy import (
+    DEFAULT_PRESET,
+    PRESETS,
+    preset_frames_per_strip,
+    preset_pitch_mm,
+    selected_preset,
+)
+from lobster_roll.advance.strip import strip_length_mm
 from lobster_roll.camera.base import Capability, CameraInfo
 from lobster_roll.capture.camera_worker import CameraWorker, Opener
 from lobster_roll.capture.page import CapturePage, moved_text
@@ -222,7 +230,7 @@ class ManualMode(QObject):
         self.camera_open = False
         self._camera_opening = False
         self.last_capture: Path | None = None
-        self.calibration: QDialog | None = None          # the Calibration dialog while it is open
+        self.calibration: QDialog | None = None          # the Calibration or Check Calibration dialog while open
         self._capture_pending = False                    # Capture Frame asked; a Roll scan's stills are not ours
         self._pitch_on_device: float | None = None
         self._commands: concurrent.futures.ThreadPoolExecutor | None = None
@@ -239,6 +247,7 @@ class ManualMode(QObject):
         page.control_chosen.connect(self.set_control)
         page.open_in_convert.connect(self.open_in_convert)
         page.calibrate_requested.connect(self.calibrate)
+        page.check_calibration_requested.connect(self.check_calibration)
 
         self._connected.connect(self._on_connected)
         self._connect_failed.connect(self._on_connect_failed)
@@ -501,6 +510,28 @@ class ManualMode(QObject):
         dlg.finished.connect(self._on_calibration_closed)
         self.calibration = dlg
         dlg.open()
+
+    def check_calibration(self) -> None:
+        """Check Calibration…: advance 5 frames of the strip in the gate and measure the drift in live
+        view (window-modal, like Calibrate…). Needs the camera, for live view."""
+        client = self.client
+        camera = self.camera
+        if (self.calibration is not None or client is None or camera is None or not self.camera_open
+                or not self._can_move() or self.page.capturing):
+            return
+        from lobster_roll.calibration.check_page import CheckCalibrationDialog
+
+        preset = selected_preset()
+        pitch = advance_pitch_mm()
+        dlg = CheckCalibrationDialog(self.main_window, client, camera, pitch_mm=pitch,
+                                     strip_mm=strip_length_mm(preset_frames_per_strip(preset), pitch))
+        dlg.checked.connect(self._on_checked)
+        dlg.finished.connect(self._on_calibration_closed)
+        self.calibration = dlg
+        dlg.open()
+
+    def _on_checked(self, summary: str) -> None:
+        self.page.say(summary, 0)
 
     def _on_calibrated(self, _block: str) -> None:
         self.page.show_calibrated(True)

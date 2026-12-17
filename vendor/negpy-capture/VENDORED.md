@@ -50,9 +50,11 @@ vendored later only if a task uses them) and all PyQt6 desktop code. `gphoto.py`
 
 ## Local changes
 
-Every change is made by `tools/vendor_negpy_capture.py`; nothing is edited by hand.
+Every change is made by `tools/vendor_negpy_capture.py`; nothing is edited by hand. Re-running it
+on the same tag (`.venv/bin/python tools/vendor_negpy_capture.py 0.71.1`) must leave `git diff` empty.
 
 1. **One header line** at the top of each file: `# Vendored from NegPy 0.71.1 (95003af), <source path>; imports moved, see VENDORED.md.`
+   (`imports moved and patched for Lobster Roll` on a file that change 5 touches).
 2. **Imports moved** to the `negpy_capture` package (plain text replacements, in this order):
 
    | NegPy | Here |
@@ -70,13 +72,23 @@ Every change is made by `tools/vendor_negpy_capture.py`; nothing is edited by ha
    fails if a file imports any other `negpy` module.
 4. **Packaging added:** `pyproject.toml` (distribution `negpy-capture`, package `negpy_capture`,
    GPL-3.0; optional extra `camera` = `gphoto2>=2.5` outside Windows), this file and `LICENSE`.
+5. **Patches in `gphoto.py`** (`PATCHES` in the script: exact replacements, each of which must match
+   once, so a NegPy update that moves the code fails instead of shipping unpatched). Added
+   2026-12-17 for Lobster Roll's gphoto backend (`lobster_roll/camera/gphoto_backend.py`):
 
-Behaviour is unchanged. Two things to know:
+   | Change | Why |
+   |---|---|
+   | `GphotoCamera(..., on_frame=None)`, stored as `self._on_frame`; `_publish_frame` calls it with the JPEG bytes and returns, instead of writing `jpeg_path` | Live view in memory: Lobster Roll's camera interface delivers frames to a callback, with no file to poll. Without `on_frame` the file is written as before. |
+   | `class NotRawError(GphotoError)`, raised by `_require_raw` in place of `GphotoError` | So the backend can tell "the camera is set to JPEG" (`camera.NotRaw`) from a failed shot (`camera.CaptureFailed`) without matching the translated message. Still a `GphotoError`, so NegPy's own `except` clauses are unchanged. |
+
+With neither option used, behaviour is NegPy's. Two things to know:
 
 - The simulator is switched on by NegPy's own variable, `NEGPY_SIMULATE_HARDWARE=1`.
 - The live-view files keep NegPy's names in the temp folder (`negpy_scanlight_live.jpg`,
-  `negpy_scanlight_settings*.json`). Lobster Roll passes its own `jpeg_path` and `settings_path` to
-  `GphotoCamera`, so it never shares them with a running NegPy.
+  `negpy_scanlight_settings*.json`). Lobster Roll's gphoto backend passes `on_frame`, so it writes
+  no live-view file, and points `jpeg_path` and `settings_path` (the settings JSON the preview
+  thread still writes every 2 s) at a folder of its own that it removes on close, so it never
+  shares them with a running NegPy.
 
 ## Install
 

@@ -72,8 +72,12 @@ flowchart LR
   client and the simulator are each tested against its golden messages.
 - **Camera.** The UI talks to one camera interface, `Camera` in `lobster_roll/camera/base.py`
   (live view as JPEG bytes through a callback, the five controls, blocking RAW capture, typed
-  errors), and finds cameras through its backend registry. The gphoto backend wraps
-  `negpy_capture.gphoto` (libgphoto2: live view, exposure settings, RAW stills). The simulated
+  errors), and finds cameras through its backend registry. The gphoto backend
+  (`lobster_roll/camera/gphoto_backend.py`) wraps `negpy_capture.gphoto` (libgphoto2: live view,
+  exposure and white-balance settings, RAW stills), with live view taken in memory through a small
+  patch to the vendored driver (`vendor/negpy-capture/VENDORED.md`). White balance only tints live
+  view and is never changed on open; the "Neutral live view" setting (`camera/neutral_live_view`,
+  off by default) sets it to daylight while the app holds the camera. The simulated
   camera stands in for it in tests and on a Mac with no camera attached.
 - **Hand-off to Convert.** A Roll scan writes its frames into one roll folder, named so that
   file-name order is frame order. When the roll is finished, `lobster_roll.capture.handoff.hand_over()`

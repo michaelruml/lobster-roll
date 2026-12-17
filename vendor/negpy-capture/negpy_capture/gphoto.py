@@ -1,4 +1,4 @@
-# Vendored from NegPy 0.71.1 (95003af), negpy/infrastructure/capture/gphoto.py; imports moved, see VENDORED.md.
+# Vendored from NegPy 0.71.1 (95003af), negpy/infrastructure/capture/gphoto.py; imports moved and patched for Lobster Roll, see VENDORED.md.
 """Camera capture through libgphoto2 — one session, no proprietary SDK, no helper binary.
 
 `GphotoCamera` is both the capture device (the `Camera` protocol) and the live-view
@@ -150,7 +150,7 @@ def _require_raw(name: str) -> None:
     suffix = os.path.splitext(name)[1]
     if suffix.lower() not in _CAMERA_RAW_EXTENSIONS:
         shown = suffix or "(no extension)"
-        raise GphotoError(tr("camera returned {value}, not a RAW file; set the camera to RAW-only image quality and retry", value=shown))
+        raise NotRawError(tr("camera returned {value}, not a RAW file; set the camera to RAW-only image quality and retry", value=shown))
 
 
 def _write_raw(out_path: str, camera_name: str, data: bytes) -> str:
@@ -204,6 +204,10 @@ class CameraUnavailable(RuntimeError):
 
 class GphotoError(RuntimeError):
     """A camera operation failed."""
+
+
+class NotRawError(GphotoError):
+    """The camera sent a JPEG or another non-RAW file (Lobster Roll: typed so the app can say why)."""
 
 
 class LiveViewUnsupported(GphotoError):
@@ -333,6 +337,7 @@ class GphotoCamera:
         on_preview_died: Optional[Callable[[str], None]] = None,
         on_preview_unusable: Optional[Callable[[str], None]] = None,
         on_magnifier_unusable: Optional[Callable[[str], None]] = None,
+        on_frame: Optional[Callable[[bytes], None]] = None,
     ) -> None:
         self._gp = gp_module or _gp()
         self._jpeg_path = jpeg_path or default_jpeg_path()
@@ -346,6 +351,9 @@ class GphotoCamera:
         self._on_preview_unusable = on_preview_unusable
         # Called when a click asks for a magnifier this body cannot stream.
         self._on_magnifier_unusable = on_magnifier_unusable
+        # Lobster Roll: when set, each live-view frame goes to this callable, in memory, instead
+        # of to jpeg_path. It runs on the preview thread and must return quickly.
+        self._on_frame = on_frame
         self._camera: Any = None
         self._model = ""
         # Cleared when the body stops answering. Unplugging it leaves the handle behind, and a
@@ -1183,6 +1191,9 @@ class GphotoCamera:
             logger.exception("preview-stopped callback failed")
 
     def _publish_frame(self, data: bytes) -> None:
+        if self._on_frame is not None:  # Lobster Roll: in memory, no file to poll
+            self._on_frame(data)
+            return
         tmp = f"{self._jpeg_path}.part"
         with open(tmp, "wb") as handle:
             handle.write(data)

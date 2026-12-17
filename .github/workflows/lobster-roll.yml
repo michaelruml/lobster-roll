@@ -75,6 +75,24 @@ jobs:
       - name: Tests
         run: python -m unittest discover -s tests -v
 
+      # The Robolobster protocol conformance suite (tests/conformance/), first against the in-process
+      # simulator (ROBOLOBSTER_URL defaults to loop://sim), then in real time against the simulator
+      # served over TCP, the way the client reaches QEMU. The firmware jobs run it against QEMU later.
+      - name: Protocol conformance (loop://sim)
+        run: python -m unittest discover -s tests -p "test_*conformance*.py" -v
+
+      - name: Protocol conformance (socket://localhost:5555)
+        run: |
+          python -m lobster_roll.sim --tcp 5555 > sim.log 2>&1 &
+          sim=$!
+          for _ in $(seq 50); do grep -q "^listening" sim.log && break; sleep 0.2; done
+          cat sim.log
+          status=0
+          ROBOLOBSTER_URL=socket://localhost:5555 \
+            python -m unittest discover -s tests -p "test_*conformance*.py" -v || status=$?
+          kill "$sim"
+          exit "$status"
+
   negpy:
     # NegPy's own tests, for the copy in vendor/negpy that DumbConvert changes, as upstream's
     # tests.yml runs them. Linux x86-64 is the one platform where its OpenCV comparisons and

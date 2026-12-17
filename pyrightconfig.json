@@ -1,7 +1,8 @@
 {
   "include": [
     "lobster_roll",
-    "tests/lr_tests"
+    "tests/lr_tests",
+    "tests/conformance"
   ],
   "exclude": [
     "vendor",

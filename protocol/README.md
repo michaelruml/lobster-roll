@@ -18,6 +18,15 @@ event, `encode` / `decode` (device lines) / `decode_request` (host lines, for th
 device answers a bad line with. A reply does not name its command, so `decode(line, expect=cmd)`
 takes the command it answers. `tests/lr_tests/test_protocol.py` round-trips every golden line through it.
 
+`tests/conformance/test_robolobster_conformance.py` is the conformance suite every device must pass:
+every command, error code and state transition, the keep-alive, the e-stop latch and the caps, over
+the wire, with every device line checked against `schema/`. It runs against the device at
+`ROBOLOBSTER_URL`: `loop://sim` (the default, an in-process simulator on virtual time),
+`socket://localhost:5555` (`python -m lobster_roll.sim --tcp 5555`, or QEMU), or a real port. CI runs
+it against both simulators:
+
+    ROBOLOBSTER_URL=socket://localhost:5555 python -m unittest discover -s tests -p "test_*conformance*.py"
+
 `tools/check_protocol_film_level.py` (run in CI) fails if this folder or `protocol.py` names the
 hardware behind the film transport (the word list is in the script) outside a fenced block tagged
 `internal` (SPEC.md §0).

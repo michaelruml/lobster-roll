@@ -14,6 +14,9 @@ object; the client's own callbacks (`on_event`, `on_disconnect`, on its reader t
 Nothing starts until the first Connect: a window that never shows the Capture tab runs no thread and
 opens no device.
 
+Calibrate… opens the Calibration dialog (`lobster_roll.calibration.page`) on the same client; it runs
+its own moves while it is open and window-modal.
+
 The words follow the page's rule: the film moves, never a motor; tension is not a control.
 """
 
@@ -27,7 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QObject, Signal
-from PySide6.QtWidgets import QFileDialog, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QDialog, QFileDialog, QLabel, QPushButton, QWidget
 
 from lobster_roll import DEVICE_NAME, prefs, simulating
 from lobster_roll.advance.strategy import DEFAULT_PRESET, PRESETS, preset_pitch_mm, selected_preset
@@ -219,6 +222,7 @@ class ManualMode(QObject):
         self.camera_open = False
         self._camera_opening = False
         self.last_capture: Path | None = None
+        self.calibration: QDialog | None = None          # the Calibration dialog while it is open
         self._capture_pending = False                    # Capture Frame asked; a Roll scan's stills are not ours
         self._pitch_on_device: float | None = None
         self._commands: concurrent.futures.ThreadPoolExecutor | None = None
@@ -234,6 +238,7 @@ class ManualMode(QObject):
         page.estop.connect(self.estop)
         page.control_chosen.connect(self.set_control)
         page.open_in_convert.connect(self.open_in_convert)
+        page.calibrate_requested.connect(self.calibrate)
 
         self._connected.connect(self._on_connected)
         self._connect_failed.connect(self._on_connect_failed)
@@ -284,6 +289,8 @@ class ManualMode(QObject):
         if self._closing:
             return
         self._closing = True
+        if self.calibration is not None:
+            self.calibration.reject()               # stops a move it has under way; writes nothing
         client = self.client
         if client is not None:
             client.close()                          # fails whatever waits on it, so the jobs end
@@ -478,6 +485,31 @@ class ManualMode(QObject):
     def _on_reset_done(self) -> None:
         self.page.show_estop(False)
         self.page.say("Reset. The film can move again.")
+
+    # --- Calibration ------------------------------------------------------------------------------
+
+    def calibrate(self) -> None:
+        """Calibrate…: open the Calibration dialog on the connected Robolobster (window-modal, so nothing
+        else moves the film while it runs)."""
+        client = self.client
+        if self.calibration is not None or client is None or not self._can_move() or self.page.capturing:
+            return
+        from lobster_roll.calibration.page import CalibrationDialog   # it imports this package's page module
+
+        dlg = CalibrationDialog(self.main_window, client)
+        dlg.saved.connect(self._on_calibrated)
+        dlg.finished.connect(self._on_calibration_closed)
+        self.calibration = dlg
+        dlg.open()
+
+    def _on_calibrated(self, _block: str) -> None:
+        self.page.show_calibrated(True)
+        self.page.say(f"Calibration saved. The {DEVICE_NAME} now moves the film by it.")
+
+    def _on_calibration_closed(self, _result: int) -> None:
+        dlg, self.calibration = self.calibration, None
+        if dlg is not None:
+            dlg.deleteLater()
 
     # --- The camera -------------------------------------------------------------------------------
 

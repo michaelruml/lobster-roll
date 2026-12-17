@@ -5,7 +5,7 @@
     page.set_active(False)              # any other tab: its keys off again
 
 Left, the live view; right, four panels built like DumbConvert's own: Robolobster (the link and its
-state), Camera (the body and its exposure), Roll scan (name, frames, strips; Start, Pause, Stop, Retake;
+state, Calibrate… and Copy Diagnostics…), Camera (the body and its exposure), Roll scan (name, frames, strips; Start, Pause, Stop, Retake;
 the job's questions with a Continue button; its own `RollProgress` under the panel) and Manual (move the
 film, advance one frame, capture one, then open it in Convert).
 
@@ -289,6 +289,7 @@ class CapturePage(QWidget):
     reconnect_requested = Signal()        # Reconnect, after the link was lost
     reset_requested = Signal()            # Reset: clear the emergency stop
     diagnostics_requested = Signal()      # Copy Diagnostics… (phase 10)
+    calibrate_requested = Signal()        # Calibrate…: the calibration dialog (lobster_roll.calibration.page)
     jog = Signal(float)                   # move the film by mm; negative is back
     advance = Signal()                    # advance one frame
     capture = Signal()                    # capture one frame
@@ -416,9 +417,16 @@ class CapturePage(QWidget):
         for b in (self.connect_btn, self.reconnect_btn, self.reset_btn):
             row.addWidget(b, 1)
         lay.addLayout(row)
+        self.calibrate_btn = self._button("Calibrate…", self.calibrate_requested, "calibrate",
+                                          "Measure how far the film really moves, so frames are spaced accurately")
         self.diagnostics_btn = self._button("Copy Diagnostics…", self.diagnostics_requested, "copyDiagnostics",
                                             f"Copy a report on the {DEVICE_NAME} and the camera, to send with a question")
-        lay.addWidget(self.diagnostics_btn)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        for b in (self.calibrate_btn, self.diagnostics_btn):
+            b.setMinimumWidth(0)
+            row.addWidget(b, 1)
+        lay.addLayout(row)
         self.diagnostics_btn.setEnabled(False)          # set_diagnostics_available() turns it on (phase 10)
         return frame
 
@@ -653,13 +661,17 @@ class CapturePage(QWidget):
         """The Robolobster answered hello: `info` is its `HelloReply` (fw, proto, caps, calibrated)."""
         self.connected, self.connecting, self.lost = True, False, False
         self.unverified = "unverified" in info.caps
-        self.calibrated = bool(info.calibrated)
         self.link_label.setText("Connected")
         self.version_label.setText(f"Firmware {info.fw} · protocol {info.proto}")
+        self.show_calibrated(bool(info.calibrated))
+        self.say(connected_text(info.fw))
+
+    def show_calibrated(self, on: bool):
+        """Whether the Robolobster holds a measured calibration: the note under the link says so when not."""
+        self.calibrated = on
         note = UNVERIFIED_NOTE if self.unverified else "" if self.calibrated else UNCALIBRATED_NOTE
         self.note_label.setText(note)
-        self.note_label.setVisible(bool(note))
-        self.say(connected_text(info.fw))
+        self.note_label.setVisible(bool(note) and self.connected)
         self._update_buttons()
 
     def show_disconnected(self, lost: bool = True):
@@ -810,6 +822,8 @@ class CapturePage(QWidget):
         self.capture_btn.setEnabled(self.camera_ready and not self.capturing and not self.moving and not busy)
         self.stop_btn.setEnabled(self.connected and not self.estopped)
         self.estop_btn.setEnabled(self.connected)
+        self.calibrate_btn.setEnabled(self.connected and not self.unverified and not self.moving and not self.estopped
+                                      and not self.capturing and self.roll_state in ROLL_IDLE)
 
         state = self.roll_state
         idle, held = state in ROLL_IDLE, state in ROLL_HELD

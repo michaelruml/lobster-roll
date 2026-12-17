@@ -54,7 +54,7 @@ flowchart LR
   subgraph camera["lobster_roll.camera"]
     CI{{"Camera interface"}}
     GP["gphoto backend<br/>(negpy_capture.gphoto)"]
-    SC["Simulated camera<br/>(negpy_capture.simulated)"]
+    SC["Simulated camera<br/>(film at SimRobolobster's offset)"]
   end
   UI --> CI
   CI --> GP --> CAM["Camera over USB<br/>(libgphoto2)"]
@@ -83,7 +83,12 @@ flowchart LR
   opens with backoff. It never kills `ptpcamerad` on its own: `take_from_macos()` kills it and opens
   in the same call, only with the experimental "Take the camera from macOS" setting
   (`camera/take_from_macos`, off by default). On Linux the module imports and does nothing. The simulated
-  camera stands in for it in tests and on a Mac with no camera attached.
+  camera (`lobster_roll/camera/simulated.py`, selected by `LOBSTER_ROLL_SIMULATE=1`) stands in for it
+  in tests and on a Mac with no camera attached. It renders a synthetic strip (35 mm with
+  perforations, or 120 at the film truth's pitch) at `SimRobolobster.film_offset_mm()`, so frames
+  move in live view when the simulated Robolobster moves the film, a jam leaves the picture still and
+  an empty gate is blank and bright. Its stills are DNGs the DumbConvert engine opens. The app points
+  it at the simulator with `simulated.BACKEND.attach(client.transport.sim)`.
 - **Hand-off to Convert.** A Roll scan writes its frames into one roll folder, named so that
   file-name order is frame order. When the roll is finished, `lobster_roll.capture.handoff.hand_over()`
   passes that folder to `MainWindow.add_rolls([folder])`, the same entry point as dropping a

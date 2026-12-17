@@ -18,6 +18,9 @@ CONFIG_ESP_TASK_WDT_INIT=y
 CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=2
 
+# A 1 ms FreeRTOS tick: the motion task runs every 2 ms (main/main.c).
+CONFIG_FREERTOS_HZ=1000
+
 # Brown-out detection reboots the device (boot reason "brownout"), so the app can say that the USB
 # port could not supply enough current (about 0.5 A peak, est., LH-AIO §1).
 CONFIG_ESP_BROWNOUT_DET=y

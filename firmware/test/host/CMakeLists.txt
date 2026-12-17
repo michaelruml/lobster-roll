@@ -1,5 +1,5 @@
-# Host unit tests for the pure-C firmware components: motion, safety and protocol, the last also
-# replayed against the golden NDJSON files in protocol/examples/v1.0/.
+# Host unit tests for the pure-C firmware components: motion, safety, protocol (also replayed
+# against the golden NDJSON files in protocol/examples/v1.0/) and the step executor.
 # They build with the host's own C compiler, no ESP-IDF target needed:
 #
 #   cmake -S test/host -B build-host && cmake --build build-host && ctest --test-dir build-host --output-on-failure
@@ -54,6 +54,7 @@ add_subdirectory(${FIRMWARE_DIR}/components/stepper stepper)
 add_subdirectory(${FIRMWARE_DIR}/components/safety safety)
 add_subdirectory(${FIRMWARE_DIR}/components/motion motion)
 add_subdirectory(${FIRMWARE_DIR}/components/protocol protocol)
+add_subdirectory(${FIRMWARE_DIR}/components/executor executor)
 
 # The firmware version the hello reply reports: PROJECT_VER from the firmware's CMakeLists.txt.
 file(STRINGS ${FIRMWARE_DIR}/CMakeLists.txt _project_ver REGEX "^set\\(PROJECT_VER ")
@@ -81,3 +82,4 @@ host_test(test_motion motion config)
 host_test(test_safety safety config)
 host_test(test_protocol device_fixture)
 host_test(test_golden device_fixture)
+host_test(test_executor executor)

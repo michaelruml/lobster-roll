@@ -4,10 +4,10 @@ The ESP-IDF project for the Robolobster: a Waveshare ESP32-S3-Zero that drives t
 steppers through ULN2003 boards and talks to Lobster Roll over USB-C. It speaks the protocol in
 [`protocol/SPEC.md`](../protocol/SPEC.md). See also [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
 
-Status: the board facts, settings, half-step sequencer, coil HAL, the motion planner, the safety
-rules and the protocol state machine are in place, all pure C with host unit tests; the ESP-IDF glue
-(step timer, USB CDC-ACM and UART transports, watchdogs) is filled in by the remaining tasks of
-LOBSTER-ROLL-04. Nothing has run on real hardware yet.
+Status: the whole firmware is in place and both profiles build: board facts, settings, half-step
+sequencer, coil HAL, motion planner, safety rules, protocol state machine and step executor (pure C,
+host unit tests), and the ESP-IDF glue (step timer, USB CDC-ACM and UART transports, watchdogs,
+brown-out). Nothing has run on real hardware or in QEMU yet.
 
 ## Layout
 
@@ -15,13 +15,14 @@ LOBSTER-ROLL-04. Nothing has run on real hardware yet.
 |---|---|---|
 | `main/board_config.h` | The board facts: GPIO map, the unknown pin order and coil directions, `BOARD_PINMAP_VERIFIED` | yes |
 | `main/Kconfig.projbuild` | The `Robolobster` menu: pin map verified, transport, USB VID/PID, hardware revision | yes |
-| `main/main.c` | Boot: coils off first, then settings | yes |
+| `main/main.c` | The ESP-IDF glue: coils off first, settings, the protocol core under one lock, the motion task and the step timer (see *Runtime* below) | yes |
 | `components/rl_hal/` | GPIO and step-timer interface (the eight driver inputs, a gptimer) | yes |
 | `components/stepper/` | Half-step sequencer for one ULN2003 channel | pure C |
 | `components/motion/` | Trapezoidal planner in mm, two-nip coordinator, lead, pre-tension, forward finish | pure C |
 | `components/protocol/` | NDJSON framing (512-byte cap), parser and replies (cJSON), the state machine, every command and error code, the calib block | pure C |
 | `components/safety/` | Keep-alive, move cap and time limit, tension cap, e-stop latch, coils-off rule | pure C |
-| `components/transport/` | TinyUSB CDC-ACM or UART0 behind one interface | yes |
+| `components/executor/` | Runs the active plan on the steppers: a queue of per-tick step targets, filled by the motion task, drained by the step timer's ISR | pure C |
+| `components/transport/` | TinyUSB CDC-ACM (`transport_cdc.c`) or UART0 (`transport_uart.c`) behind one interface, with a receive and a send task | yes |
 | `components/config/` | Settings (`pitch_mm`, speeds, `backlash_mm`, `pretension_mm`, `lead_pct`, the opaque `calib` block) and their NVS storage | pure C, NVS part ESP-IDF |
 
 The pure-C components have no ESP-IDF dependency: their `CMakeLists.txt` registers an ESP-IDF
@@ -48,7 +49,9 @@ still prints a few lines at reset; the host resynchronises on the next newline.
 
 ## Toolchain
 
-ESP-IDF v5.x (developed with v5.5.7), target `esp32s3`, C. Either:
+ESP-IDF v5.3 or later (developed with v5.5.7), target `esp32s3`, C. The first build fetches
+`espressif/esp_tinyusb` 3.0.x from the ESP Component Registry (`components/transport/idf_component.yml`,
+pinned in `dependencies.lock`) into `managed_components/`, so it needs network access once. Either:
 
 - **Native:** follow Espressif's
   [installation guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.7/esp32s3/get-started/),
@@ -96,6 +99,7 @@ otherwise CMake fetches them from GitHub at the same releases.
 | `test_safety.c` | The caps, the time limit (profile × 1.5 + 1 s), the keep-alive (1.5 s), the e-stop latch, the drive rule. |
 | `test_protocol.c` | The protocol core end to end: the state table of SPEC §10.2, the error order of §7, framing and the 512-byte cap, hello and the unverified device, keep-alive, time limit, e-stop, disconnect, coils off within 50 ms of the last step, settings and the calib block. |
 | `test_golden.c` | Replays every file in `protocol/examples/v1.0/` against the core and compares each reply and event byte for byte (see its header for how the illustrative parts are settled). |
+| `test_executor.c` | The core, the executor and a simulated step timer wired as `main.c` wires them: moves step exactly to their final targets, one half-step per tick at most, one reversal in a reverse move; coils on only in `MOVING`/`STOPPING` and off within one 2 ms motion-task period of the last step; e-stop, disconnect and fault turn them off in the call that handles them; a ramped stop never steps back; a stuck step timer ends in the time-limit fault. |
 
 `device_fixture.c` runs the core on a virtual clock with a fake host and a fake step executor.
 
@@ -106,7 +110,28 @@ boot (emits `boot`), `proto_rx()` with the host's bytes, `proto_tick()` every fe
 runs `proto_active_plan()` and reports `proto_motion_progress()`, `proto_drive_on()` decides the
 coils, `proto_disconnect()` on a DTR drop. All calls from one task or under one lock.
 
-### The calib block
+## Runtime
+
+| Who | Where | What |
+|---|---|---|
+| Step timer (gptimer, interrupt level 3, every 250 µs) | core 1 | `exec_isr_tick()`: at most one half-step per nip per tick towards the next queued target, coils through `rl_hal`. Integer only. |
+| Motion task (`rl_motion`, every 2 ms) | core 1 | `proto_tick()` (keep-alive, time limit), reports the steps made (`exec_sync`), keeps about 20 ms of targets queued (`exec_apply`). |
+| Receive task (`rl_rx`) | core 0 | The host's bytes to `proto_rx()` as they arrive. |
+| Send task (`rl_tx`) | core 0 | Writes the queued lines out; the core never waits on the host. |
+| TinyUSB task (product) | core 0 | DTR drop, bus suspend or detach → `proto_disconnect()`: stop at once. |
+
+Every call into the protocol core runs under one mutex, between `exec_sync()` and `exec_apply()`, so a
+request that turns the drive off (e-stop, fault, disconnect) has all eight coil lines low before the
+mutex is released. The motion, receive and send tasks are on the task watchdog (2 s, reboot with
+`boot` `reason: "wdt"`); the brown-out detector reboots with `reason: "brownout"`; a crash restarts
+with `reason: "sw"`. The FreeRTOS tick is 1 ms (`sdkconfig.defaults`).
+
+USB (product): manufacturer "Lobster Holder", product "Robolobster", serial = the 12 hex digits of
+the eFuse MAC (also `hello.serial`), VID/PID `CONFIG_ROBOLOBSTER_USB_VID/PID` (Espressif's TinyUSB
+default 0x303A/0x4001 until the PID decision, SPEC §11). The `boot` event is held until a host first
+opens the port (raises DTR); after that, lines written while no host has the port open are dropped.
+
+## The calib block
 
 The `calib` setting is opaque to the host. On this device it is the simulator's version 1 block,
 `{"v":1,"mm_per_step":[first,second],"trim":t}` (film mm per half-step of each section, and the

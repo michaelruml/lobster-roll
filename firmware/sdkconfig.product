@@ -6,6 +6,12 @@
 
 CONFIG_ROBOLOBSTER_TRANSPORT_USB_CDC=y
 
+# esp_tinyusb (components/transport/idf_component.yml): one CDC-ACM port. The send FIFO holds two
+# full 512-byte lines, so a whole line is always queued at once.
+CONFIG_TINYUSB_CDC_ENABLED=y
+CONFIG_TINYUSB_CDC_COUNT=1
+CONFIG_TINYUSB_CDC_TX_BUFSIZE=1024
+
 # TinyUSB owns the USB PHY, so the console stays on UART0 (GPIO 43/44, bench adapter only) and the
 # secondary console on the USB-Serial-JTAG is switched off.
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y

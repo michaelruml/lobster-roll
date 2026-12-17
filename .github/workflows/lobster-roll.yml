@@ -3,8 +3,8 @@
 # workflow files stay as DumbConvert ships them and are disabled on this fork (docs/UPSTREAM.md).
 # The protocol check runs next to the hook check. The firmware job builds the Robolobster firmware
 # (both ESP-IDF profiles) and runs its host unit tests; the firmware-qemu job runs the protocol
-# conformance suite against the uart build in Espressif QEMU. A later phase adds the
-# Linux-portability job here.
+# conformance suite against the uart build in Espressif QEMU. The Wokwi simulation runs nightly in
+# wokwi.yml instead, because of its CI-minute quota. A later phase adds the Linux-portability job here.
 name: Lobster Roll
 
 on:

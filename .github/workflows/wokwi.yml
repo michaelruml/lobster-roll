@@ -1,0 +1,103 @@
+# The Robolobster firmware in the Wokwi simulator, nightly: the `wokwi` build profile runs the smoke
+# scenario (firmware/wokwi/scenarios/smoke.yaml: boot, hello, a 10 mm move, an e-stop, a keep-alive
+# fault), the logic analyser records the eight coil lines, and tools/check_vcd.py checks the
+# half-step counts, the sequence and coils off after each motion (firmware/wokwi/README.md).
+#
+# Budget. The simulation runs in Wokwi's cloud and needs the repository secret WOKWI_CLI_TOKEN. The
+# free Community plan has 50 CI minutes per rolling 30 days and at most 5 minutes per session, so:
+# - without the secret the job stops at its first step, with a notice and success;
+# - a scheduled run simulates only when firmware/, the checker or this file changed in the last
+#   25 hours (30 nights of one run each would otherwise spend the 50 minutes at 1.7 min a run);
+#   workflow_dispatch always simulates;
+# - the scenario has 30 s of simulated time (--timeout) and the step 5 minutes of wall time;
+# - one run at a time.
+# Not on pushes or pull requests: the firmware-qemu job in lobster-roll.yml covers the protocol
+# there, at no quota.
+name: Wokwi
+
+on:
+  schedule:
+    - cron: "17 2 * * *"           # nightly, 02:17 UTC (schedules run on the default branch only)
+  workflow_dispatch:               # start it by hand from the Actions tab; always simulates
+
+concurrency:
+  group: wokwi
+  cancel-in-progress: false        # never cut a simulation short: its minutes are already spent
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: espressif/idf:v5.5.7  # as the firmware jobs in lobster-roll.yml
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Secrets cannot be tested in `if:`, so this step does it and the others follow its output.
+      - name: Wokwi token
+        id: token
+        env:
+          WOKWI_CLI_TOKEN: ${{ secrets.WOKWI_CLI_TOKEN }}
+        run: |
+          if [ -z "$WOKWI_CLI_TOKEN" ]; then
+            echo "::notice title=Wokwi skipped::No WOKWI_CLI_TOKEN secret: the simulation needs a Wokwi CI token (firmware/wokwi/README.md)."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.present == 'true'
+        with:
+          fetch-depth: 0             # the history of the last day, for the next step
+
+      - name: Changed since last night?
+        id: changed
+        if: steps.token.outputs.present == 'true'
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [ "$GITHUB_EVENT_NAME" != schedule ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$(git log -1 --since='25 hours ago' --format=%H -- firmware tools/check_vcd.py .github/workflows/wokwi.yml)" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Wokwi skipped::No change to firmware/, tools/check_vcd.py or this workflow in the last 25 hours; saving the Wokwi CI minutes."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # wokwi.toml loads ../build-wokwi/flasher_args.json and the ELF. The image's entrypoint does
+      # not run for a job's steps, so the step loads ESP-IDF's environment itself.
+      - name: Build (wokwi)
+        if: steps.changed.outputs.run == 'true'
+        working-directory: firmware
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py -B build-wokwi -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.product;sdkconfig.wokwi" build
+
+      # The custom chip is the committed chips/uln2003-28byj48.chip.wasm (wokwi.toml), so no WASI SDK
+      # is needed here. The serial log and the VCD land in the repository root.
+      - name: Smoke scenario in Wokwi
+        if: steps.changed.outputs.run == 'true'
+        timeout-minutes: 5           # the free plan's longest session
+        uses: wokwi/wokwi-ci-action@v1
+        with:
+          token: ${{ secrets.WOKWI_CLI_TOKEN }}
+          path: firmware/wokwi
+          scenario: scenarios/smoke.yaml
+          timeout: 30000
+          serial_log_file: wokwi-serial.log
+          args: --vcd-file wokwi-coils.vcd
+
+      # Standard library only, so the image's own Python runs it.
+      - name: Coil trace
+        if: steps.changed.outputs.run == 'true'
+        run: python3 tools/check_vcd.py wokwi-coils.vcd --serial-log wokwi-serial.log
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.changed.outputs.run == 'true'
+        with:
+          name: wokwi-smoke
+          path: |
+            wokwi-serial.log
+            wokwi-coils.vcd
+          if-no-files-found: ignore

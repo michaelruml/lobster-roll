@@ -177,6 +177,14 @@ discovers from `tests/conformance` (`-s tests/conformance -t tests`): the image 
 app's dependencies, and discovering from `tests` would import `tests/lr_tests`, which loads the
 whole app.
 
+`.github/workflows/wokwi.yml` runs the smoke scenario in Wokwi nightly (and on *Run workflow*): it
+builds the `wokwi` profile in the same image, runs `wokwi/wokwi-ci-action@v1` with
+`scenarios/smoke.yaml` and `--vcd-file`, then `tools/check_vcd.py` on the trace and the serial log,
+and uploads both as the artefact `wokwi-smoke`. Without the repository secret `WOKWI_CLI_TOKEN` it
+stops at its first step with a notice and passes. To save the free plan's 50 CI minutes per 30
+days, a scheduled run simulates only when `firmware/`, `tools/check_vcd.py` or the workflow changed
+in the last 25 hours; a run started by hand always simulates (`wokwi/README.md` § CI).
+
 ## How the glue drives the protocol core
 
 `components/protocol/include/protocol.h` is the contract for the ESP-IDF glue: `proto_init()` at

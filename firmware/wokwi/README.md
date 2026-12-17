@@ -91,6 +91,28 @@ moves time out, and a larger `settleUs` on the chips if their console shows phas
 `check_vcd.py` does not (the chip decodes after 5 µs, which a slow simulated CPU can exceed between
 two line writes).
 
+## CI
+
+`.github/workflows/wokwi.yml` runs the smoke scenario nightly (02:17 UTC) and from the Actions tab
+(*Wokwi* → *Run workflow*), in `espressif/idf:v5.5.7` like the firmware jobs:
+
+1. **Token gate:** without the repository secret `WOKWI_CLI_TOKEN` the job posts the notice "Wokwi
+   skipped" and passes; nothing else runs.
+2. **Change gate:** a scheduled run goes on only when `firmware/`, `tools/check_vcd.py` or the
+   workflow changed in the last 25 hours; a run by hand always goes on.
+3. **Build** the `wokwi` profile into `firmware/build-wokwi`.
+4. **Simulate** with `wokwi/wokwi-ci-action@v1`: `path: firmware/wokwi`,
+   `scenario: scenarios/smoke.yaml`, `timeout: 30000` (simulated ms), `--vcd-file wokwi-coils.vcd`,
+   serial log `wokwi-serial.log`, both in the repository root. The chip is the committed `.wasm`.
+5. **Check** `python3 tools/check_vcd.py wokwi-coils.vcd --serial-log wokwi-serial.log`.
+6. **Upload** the log and the VCD as the artefact `wokwi-smoke`, pass or fail.
+
+**Budget:** the free Community plan gives 50 CI minutes per rolling 30 days and at most 5 minutes
+per session. The simulation step stops after 5 minutes of wall time, one run goes at a time, and
+the change gate keeps quiet nights free. After adding the token, start the first run by hand: a
+scheduled run with no recent change skips. How many minutes a run costs is not measured yet (no
+token); read it off the first run and record it here.
+
 ## The custom chip: ULN2003 + 28BYJ-48
 
 Wokwi's own stepper part is bipolar, so the chip models the driver board and the unipolar motor

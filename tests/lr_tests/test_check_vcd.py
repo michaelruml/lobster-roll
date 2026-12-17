@@ -1,6 +1,6 @@
 """tools/check_vcd.py decodes a Wokwi logic-analyser trace of the eight coil lines the way the custom
 chip does, and passes or fails the smoke scenario's motions; firmware/wokwi/scenarios/smoke.yaml is a
-scenario Wokwi can run.
+scenario Wokwi can run, and .github/workflows/wokwi.yml runs both when a Wokwi token exists.
 
 The traces are written here as the firmware writes the lines (rl_hal: four lines per nip, one after
 another; the executor: the held phase first, at most one half-step per nip per 250 µs tick, coils off
@@ -19,6 +19,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SCRIPT = os.path.join(REPO, "tools", "check_vcd.py")
 SCENARIO = os.path.join(REPO, "firmware", "wokwi", "scenarios", "smoke.yaml")
 DIAGRAM = os.path.join(REPO, "firmware", "wokwi", "diagram.json")
+WORKFLOW = os.path.join(REPO, ".github", "workflows", "wokwi.yml")
 
 
 def _load():
@@ -328,6 +329,47 @@ class SmokeScenarioTest(unittest.TestCase):
         self.assertLessEqual(max(delays), 500)
         self.assertLess(sum(delays), 1940)
         self.assertGreater(sum(delays) + 1500, 1967 + 300)
+
+
+class WokwiWorkflowTest(unittest.TestCase):
+    """.github/workflows/wokwi.yml runs the scenario and this checker, and only with a token."""
+
+    def setUp(self):
+        with open(WORKFLOW, encoding="utf-8") as f:
+            self.text = f.read()
+        self.steps = re.split(r"(?m)^      - ", self.text.split("\n    steps:\n", 1)[1])[1:]
+
+    def _with(self, key):
+        """An input of the Wokwi action's step."""
+        step = next(step for step in self.steps if "wokwi/wokwi-ci-action@v1" in step)
+        match = re.search(rf"(?m)^          {key}: (.+)$", step)
+        assert match is not None, key
+        return match.group(1)
+
+    def test_nightly_and_by_hand_only(self):
+        on = self.text.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):", on), ["schedule", "workflow_dispatch"])
+
+    def test_the_token_gate_comes_first_and_every_other_step_follows_it(self):
+        self.assertIn("secrets.WOKWI_CLI_TOKEN", self.steps[0])
+        self.assertIn("::notice", self.steps[0])
+        self.assertNotIn("exit 1", self.steps[0])
+        for step in self.steps[1:]:
+            self.assertRegex(step, r"\n        if: (always\(\) && )?steps\.(token|changed)\.outputs")
+
+    def test_it_runs_the_smoke_scenario_and_checks_its_trace(self):
+        project = os.path.join(REPO, self._with("path"))
+        self.assertTrue(os.path.isfile(os.path.join(project, "wokwi.toml")))
+        self.assertEqual(os.path.join(project, self._with("scenario")), SCENARIO)
+        vcd = self._with("args").split("--vcd-file ", 1)[1]
+        self.assertIn(f"tools/check_vcd.py {vcd} --serial-log {self._with('serial_log_file')}",
+                      self.text)
+
+    def test_same_esp_idf_image_as_the_firmware_jobs(self):
+        with open(os.path.join(REPO, ".github", "workflows", "lobster-roll.yml"), encoding="utf-8") as f:
+            images = set(re.findall(r"container: (espressif/idf:\S+)", f.read()))
+        self.assertEqual(set(re.findall(r"container: (espressif/idf:\S+)", self.text)), images)
+        self.assertIn('"sdkconfig.defaults;sdkconfig.product;sdkconfig.wokwi"', self.text)
 
 
 if __name__ == "__main__":

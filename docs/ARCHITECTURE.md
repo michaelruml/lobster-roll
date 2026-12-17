@@ -23,7 +23,7 @@ releases can be merged often.
 | `lobster_roll/capture/` | The Capture tab, Manual mode, the Roll scan job, and `handoff.hand_over()`, which gives a finished roll to DumbConvert. | Lobster Roll. |
 | `lobster_roll/advance/` | Frame-advance strategies: how far to move the film to the next frame (fixed pitch, corrected from the camera image, and so on). | Lobster Roll. |
 | `lobster_roll/calibration/` | Film mm per step for each nip, the trim between them, backlash, and the wizards that measure them. | Lobster Roll. |
-| `lobster_roll/sim/` | `SimRobolobster`: a simulated Robolobster that speaks the same protocol as the firmware, with a hidden film truth and scriptable faults (`inject`). Runs in-process for tests, or as a server with `python -m lobster_roll.sim`. | Lobster Roll. |
+| `lobster_roll/sim/` | `SimRobolobster`: a simulated Robolobster that speaks the same protocol as the firmware, with a hidden film truth and scriptable faults (`inject`). Runs in-process for tests, or as a TCP server with `python -m lobster_roll.sim --tcp 5555 [--fault …]` (`SimServer`), reached as `socket://localhost:5555`. | Lobster Roll. |
 | `protocol/` | The versioned Robolobster protocol: the spec, JSON Schemas and golden message examples. Firmware, client and simulator are all tested against it. | Lobster Roll. |
 | `firmware/` | The ESP-IDF project for the ESP32-S3-Zero. | Lobster Roll. |
 | `vendor/negpy/` | DumbConvert's own fork of NegPy (the conversion engine). Never edited here; updated only by merging DumbConvert. | Upstream (DumbConvert). |

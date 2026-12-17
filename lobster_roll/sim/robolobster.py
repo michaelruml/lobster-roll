@@ -33,7 +33,8 @@ when none runs); without `at_mm` they fire at once.
 
 `load_film()` puts another strip (or none, `FilmTruth.empty()`) in the device and `power_cycle()`
 restarts it fresh with the same film: what the Simulator window and the control port
-(`lobster_roll/sim/control.py`) do. `steps` counts the half-steps each section's motor was driven.
+(`lobster_roll/sim/control.py`) do. `steps` counts the half-steps each section's motor was driven;
+`linked`, `active_faults()` and `faults_injected` are what the window and `truth` show of the faults.
 """
 
 from __future__ import annotations
@@ -422,6 +423,7 @@ class SimRobolobster:
         self._wake = threading.Event()
         self._threads: list[threading.Thread] = []
         self._ticker: threading.Thread | None = None
+        self.faults_injected = 0  # faults `inject` took since the simulator was made (a power cycle keeps it)
 
     def _fresh(self) -> None:
         """The state of a device just switched on: default settings, no calibration, no faults."""
@@ -478,6 +480,34 @@ class SimRobolobster:
     def loaded(self) -> tuple[int, int]:
         """The direction the device last drove each section in, i.e. how it thinks the drive train is loaded."""
         return self._loaded[0], self._loaded[1]
+
+    @property
+    def linked(self) -> bool:
+        """Whether a host is connected (a `disconnect` fault or a hang-up ends it, `serve` starts it)."""
+        return self._link is not None
+
+    def active_faults(self) -> dict[str, object]:
+        """The injected faults still in force, by kind (empty: none): armed ones waiting for their `at_mm`,
+        a jam, the slip rate, the steps a stall will still lose, the commands `timeout` ignores, the
+        `slow` delay and the motion commands `busy` still refuses. One-shot faults that already
+        happened (disconnect, reset, film end, garbage, long line) are not listed."""
+        with self._lock:
+            out: dict[str, object] = {}
+            if self._armed:
+                out["armed"] = [{"kind": a.kind, "at_mm": a.at_mm} for a in self._armed]
+            if self.film.jammed:
+                out["jam"] = True
+            if self.film.slip_rate:
+                out["slip_rate"] = self.film.slip_rate
+            if any(self.film.lost_steps):
+                out["stall_steps"] = [round(n) for n in self.film.lost_steps]
+            if self._ignored:
+                out["timeout"] = sorted(self._ignored)
+            if self._delay_s:
+                out["slow_ms"] = round(self._delay_s * 1000)
+            if self._busy_left != 0:
+                out["busy"] = "all" if self._busy_left is None else self._busy_left
+            return out
 
     def film_offset_mm(self) -> float:
         """The camera hook: see `FilmTruth.film_offset_mm`. Brings the film truth up to the clock first."""
@@ -663,6 +693,11 @@ class SimRobolobster:
         - `film_end(at_mm=None)`: the film runs out: its tail leaves the second section, the gate is
           empty and later moves move nothing, while the device still reports `done`.
         """
+        with self._lock:
+            self._inject(kind, params)
+            self.faults_injected += 1
+
+    def _inject(self, kind: str, params: dict[str, object]) -> None:
         with self._lock:
             self._tick()
             if kind not in FAULTS:

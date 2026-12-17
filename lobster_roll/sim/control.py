@@ -51,10 +51,12 @@ __all__ = [
     "ControlClient",
     "ControlError",
     "ControlHandler",
+    "Watch",
     "attach_camera",
     "control_url",
     "film_to_load",
     "serve_session",
+    "watch_truth",
 ]
 
 log = logging.getLogger("lobster_roll.sim.control")
@@ -177,6 +179,9 @@ def truth(sim: SimRobolobster) -> dict[str, Any]:
                 "zeroed": sim.zeroed,
                 "calibrated": sim.calibrated,
                 "drive": coil,
+                "linked": sim.linked,
+                "faults": sim.active_faults(),
+                "faults_injected": sim.faults_injected,
             },
             "sections": [
                 {"x_mm": x, "steps": round(sim.steps[i]), "coil": coil, "holds_film": i in held}
@@ -186,15 +191,33 @@ def truth(sim: SimRobolobster) -> dict[str, Any]:
 
 
 class ControlHandler:
-    """Answers control requests on `sim`. `subscribe` is the session's (`serve_session`), not this."""
+    """Answers control requests on `sim`, in-process. It has `ControlClient`'s `request`, `truth`,
+    `subscribe` and `close`, so the Simulator window drives either one the same way. The `subscribe`
+    request is the session's (`serve_session`); `subscribe()` here watches the simulator directly."""
 
     COMMANDS = ("truth", "load", "unload", "fault", "clear", "reset", "subscribe")
 
     def __init__(self, sim: SimRobolobster):
         self.sim = sim
+        self._watches: list[Watch] = []
+
+    def __repr__(self) -> str:
+        return f"ControlHandler({self.sim!r})"
 
     def truth(self) -> dict[str, Any]:
         return truth(self.sim)
+
+    def subscribe(self, on_truth: Callable[[dict[str, Any]], None]) -> Watch:
+        """Call `on_truth(truth)` (on a background thread) on every change, at most 20 times a second,
+        as the control port's `subscribe` does, until the watch or this handler is closed."""
+        watch = Watch(self.truth, on_truth)
+        self._watches.append(watch)
+        return watch
+
+    def close(self) -> None:
+        for watch in self._watches:
+            watch.close()
+        self._watches.clear()
 
     def request(self, cmd: str, **params: Any) -> dict[str, Any]:
         """Run one command; returns the reply's fields after `ok: true`. Raises ControlError."""
@@ -297,18 +320,58 @@ def serve_session(sim: SimRobolobster, transport: Transport, closing: threading.
         transport.close()
 
 
-def _push_truth(handler: ControlHandler, transport: Transport, closing: threading.Event) -> None:
-    """`subscribe`: a truth line whenever the truth changed, looked at no more than 20 times a second."""
+def watch_truth(
+    read: Callable[[], dict[str, Any]],
+    on_change: Callable[[dict[str, Any]], None],
+    stop: threading.Event,
+    alive: Callable[[], bool] = lambda: True,
+) -> None:
+    """`subscribe`: `on_change(truth)` whenever the truth changed, looked at no more than 20 times a
+    second, until `stop` is set or `alive()` turns False. The simulator sends no change events of its
+    own (the film moves continuously during a motion), so this samples it at that bounded rate."""
     last = None
-    while not closing.is_set() and transport.is_open:
-        now = handler.truth()
+    while not stop.is_set() and alive():
+        now = read()
         if now != last:
-            try:
-                transport.write_line(encode({"ev": "truth", "truth": now}))
-            except TransportError:
-                return
+            on_change(now)
             last = now
-        closing.wait(SUBSCRIBE_INTERVAL_S)
+        stop.wait(SUBSCRIBE_INTERVAL_S)
+
+
+def _push_truth(handler: ControlHandler, transport: Transport, closing: threading.Event) -> None:
+    """A control connection's `subscribe`: a truth line on every change."""
+    try:
+        watch_truth(
+            handler.truth,
+            lambda now: transport.write_line(encode({"ev": "truth", "truth": now})),
+            closing,
+            lambda: transport.is_open,
+        )
+    except TransportError:
+        pass  # the client has gone
+
+
+class Watch:
+    """`ControlHandler.subscribe()`: `watch_truth` on a thread of its own; `close()` ends it."""
+
+    def __init__(self, read: Callable[[], dict[str, Any]], on_truth: Callable[[dict[str, Any]], None]):
+        self._stop = threading.Event()
+        self._on_truth = on_truth
+        self._thread = threading.Thread(
+            target=watch_truth, args=(read, self._deliver, self._stop), name="sim-truth-watch", daemon=True
+        )
+        self._thread.start()
+
+    def _deliver(self, now: dict[str, Any]) -> None:
+        try:
+            self._on_truth(now)
+        except Exception:  # noqa: BLE001 — a failing receiver must not end the watch
+            log.exception("truth subscriber failed")
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._thread is not threading.current_thread():
+            self._thread.join(2.0)
 
 
 # --- The client's end ------------------------------------------------------------------------------

@@ -13,6 +13,10 @@ to open) is left to DumbConvert:
   `LOBSTER_ROLL_DEVICE`, which `open_device()` reads.
 - `--check-connection`: connect to the Robolobster the app would use, run `hello`, print the device
   line and exit (0 when it answered, 1 when not), without starting Qt.
+
+With the in-process simulator (`LOBSTER_ROLL_SIMULATE=1` and no device address) the window gets a
+**Simulator** menu with "Show Simulator…", which opens the Simulator window (`lobster_roll/sim/window.py`).
+DumbConvert's window has no menu bar of its own; the menu is added here, not in DumbConvert's files.
 """
 
 from __future__ import annotations
@@ -24,15 +28,51 @@ from typing import TYPE_CHECKING
 
 import dumbconvert.app as dc
 
-from . import APP_NAME, DEVICE_ENV, DEVICE_NAME
+from . import APP_NAME, DEVICE_ENV, DEVICE_NAME, simulating
 
 if TYPE_CHECKING:
+    from PySide6.QtGui import QAction
+
     from lobster_roll.device.client import RobolobsterClient
 
 
 def install():
     """Gives the app Lobster Roll's name and installs Lobster Roll's hooks. Call before dc.main()."""
     dc.APP_NAME = APP_NAME
+    if in_process_simulator() and not getattr(dc.MainWindow, "simulator_menu", False):
+        dc.MainWindow = with_simulator_menu(dc.MainWindow)
+
+
+def in_process_simulator() -> bool:
+    """The app runs on the in-process simulator: LOBSTER_ROLL_SIMULATE=1 and no device address."""
+    from lobster_roll.device import device_address
+
+    return simulating() and device_address() is None
+
+
+def add_simulator_menu(window) -> QAction:
+    """The Simulator menu on `window`'s menu bar, with "Show Simulator…"; returns that action."""
+    menu = window.menuBar().addMenu("Simulator")
+    action = menu.addAction("Show Simulator…")
+    action.setObjectName("showSimulator")
+    action.setToolTip("Load film into the simulator, inject faults and see where the film really is")
+    action.triggered.connect(lambda _checked=False: window.capture_manual.show_simulator())
+    window.simulator_action = action
+    return action
+
+
+def with_simulator_menu(base: type) -> type:
+    """DumbConvert's window class with the Simulator menu added once it is built."""
+
+    class SimulatorMainWindow(base):
+        simulator_menu = True
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            if in_process_simulator():
+                add_simulator_menu(self)
+
+    return SimulatorMainWindow
 
 
 def parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:

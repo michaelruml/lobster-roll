@@ -226,6 +226,8 @@ class ManualMode(QObject):
         self._factory: DeviceFactory = device_factory or open_device
         self._camera_opener = camera_opener
         self.client: RobolobsterClient | None = None     # set and replaced on the command thread
+        self._client_lock = threading.Lock()             # the client is made once, on whichever thread asks first
+        self.simulator: object = None                    # what the Simulator window opens on (see _ensure_client)
         self.camera: CameraWorker | None = None
         self.camera_open = False
         self._camera_opening = False
@@ -248,6 +250,7 @@ class ManualMode(QObject):
         page.open_in_convert.connect(self.open_in_convert)
         page.calibrate_requested.connect(self.calibrate)
         page.check_calibration_requested.connect(self.check_calibration)
+        page.simulator_requested.connect(self.show_simulator)
 
         self._connected.connect(self._on_connected)
         self._connect_failed.connect(self._on_connect_failed)
@@ -317,13 +320,19 @@ class ManualMode(QObject):
         self.page.show_connecting()
         self._submit(self._connect_job)
 
+    def _ensure_client(self) -> RobolobsterClient:
+        """The client, made now if there is none yet (connecting opens it; making it opens nothing)."""
+        with self._client_lock:
+            if self.client is None:
+                client = self._factory(on_event=self._client_event, on_disconnect=self._client_lost)
+                self.simulator = self._attach_simulated_camera(client)
+                self.client = client
+            return self.client
+
     def _connect_job(self) -> None:
         client = self.client
         try:
-            if client is None:
-                client = self._factory(on_event=self._client_event, on_disconnect=self._client_lost)
-                self.client = client
-                self._attach_simulated_camera(client)
+            client = self._ensure_client()
             hello = client.connect()
             status = client.status()
         except DeviceNotFoundError:
@@ -342,20 +351,50 @@ class ManualMode(QObject):
         self._emit(self._connected, hello, status)
 
     @staticmethod
-    def _attach_simulated_camera(client: RobolobsterClient) -> None:
+    def _attach_simulated_camera(client: RobolobsterClient) -> object:
         """With the simulators, the simulated camera looks at the simulated Robolobster's film: the
         in-process one's, or through the control port of one reached at a socket:// address (the
-        firmware in QEMU has none, and the camera shows a test pattern)."""
+        firmware in QEMU has none, and the camera shows a test pattern).
+
+        Returns what the Simulator window can open on: the in-process `SimRobolobster`, the control
+        port's address, or None (a real device, or the firmware in QEMU)."""
         sim = getattr(client.transport, "sim", None)
         url = getattr(client.transport, "url", None)
         if sim is not None and simulating():
             from lobster_roll.camera import simulated
 
             simulated.BACKEND.attach(sim)
-        elif isinstance(url, str) and url.lower().startswith("socket://") and simulated_camera():
+            return sim
+        if isinstance(url, str) and url.lower().startswith("socket://") and simulated_camera():
             from lobster_roll.sim import control
 
-            control.attach_camera(url)
+            attached = control.attach_camera(url)
+            return attached.url if isinstance(attached, control.ControlClient) else None
+        return None
+
+    def in_process_simulator(self):
+        """The in-process `SimRobolobster` (LOBSTER_ROLL_SIMULATE=1 with no device address), made now if
+        Connect was not clicked yet, so film can be loaded first; None in any other mode."""
+        from lobster_roll.device import device_address
+
+        if not simulating() or device_address() is not None:
+            return None
+        try:
+            client = self._ensure_client()
+        except DeviceError:
+            return None
+        return getattr(client.transport, "sim", None)
+
+    def show_simulator(self) -> None:
+        """Simulator… on the page, or Show Simulator… in the Simulator menu: the Simulator window on
+        the simulator this window uses."""
+        source = self.simulator if self.simulator is not None else self.in_process_simulator()
+        if source is None:
+            self.page.say(f"The {DEVICE_NAME} in use is not a simulator.")
+            return
+        from lobster_roll.sim.window import show_simulator
+
+        show_simulator(source, self.main_window)  # type: ignore[arg-type]  # a SimRobolobster or an address
 
     def _client_event(self, ev: p.Event) -> None:          # on the client's reader thread
         self._emit(self._event, ev)
@@ -365,6 +404,8 @@ class ManualMode(QObject):
 
     def _on_connected(self, hello: p.HelloReply, status: p.StatusReply) -> None:
         self.page.show_connected(hello)
+        client = self.client
+        self.page.show_simulator_available(self.simulator is not None and client is not None and client.simulated)
         if status.state == p.State.ESTOP:
             self.page.show_estop(True)
         elif status.state == p.State.FAULT:

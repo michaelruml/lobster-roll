@@ -57,7 +57,7 @@ with ControlClient("socket://localhost:5556") as control:
            "trailing_edge_mm": -324.5, "holders": "first", "in_gate": false, "frame_in_gate": null,
            "jammed": false, "slip_rate": 0.0},
   "device": {"state": "IDLE", "pos_mm": 0.0, "fault": null, "zeroed": false, "calibrated": false,
-             "drive": "off"},
+             "drive": "off", "linked": true, "faults": {}, "faults_injected": 0},
   "sections": [{"x_mm": -101.5, "steps": 0, "coil": "off", "holds_film": true},
                {"x_mm": 101.5, "steps": 0, "coil": "off", "holds_film": false}]}}
 ```
@@ -68,7 +68,10 @@ with ControlClient("socket://localhost:5556") as control:
   `first`, `second`, `both` or `none`; `frame_in_gate` is the frame number centred in the gate (2.5 is
   half-way between frames 2 and 3), or `null` when the gate is empty.
 - `device` is what the device itself knows: its state, its commanded position `pos_mm`, and whether
-  the drive is energised.
+  the drive is energised. Next to it, from the simulator: `linked` (a host is connected; a
+  `disconnect` fault ends it), `faults`, the injected faults still in force (`armed` ones waiting for
+  their `at_mm`, `jam`, `slip_rate`, `stall_steps`, `timeout`, `slow_ms`, `busy`; one-shot faults that
+  already happened are not listed), and `faults_injected`, how many faults were injected so far.
 - `sections` are the two transport sections, 203.0 mm apart: the half-steps each motor has been
   driven (signed, forward `+`), its coils, and whether it holds the film (simulator truth).
 
@@ -152,3 +155,26 @@ most 20 a second, until the connection closes:
 
 The first line is the truth as it is now. Nothing is sent while nothing changes. Use a connection of
 its own for it (`ControlClient.subscribe(on_truth)` opens one).
+
+## The Simulator window
+
+`lobster_roll/sim/window.py` is a window on the simulator, built from DumbConvert's own panels and
+controls. Open it with `python -m lobster_roll.sim --gui [--tcp PORT]` (it serves the simulator,
+by default on port 5555, and opens the window on its control port; closing the window stops the
+simulator), or, in the app with `LOBSTER_ROLL_SIMULATE=1`, from **Simulator › Show Simulator…** or
+the **Simulator…** button on the Capture page (shown only while a simulator is connected; it also
+opens the window on a simulator reached over TCP).
+
+- **Film:** the format, an uncut roll (its frame count; the length is frames × pitch; leader off) or a
+  strip (a length up to 2,000 mm, a placeholder, not a device limit), the leader and its length, then
+  Load Film or Unload. The cut tongue at the start of a 35 mm roll is not modelled.
+- **Faults:** one button per fault the simulator can inject, with its parameters (an `at` of 0 mm
+  means at once), and Clear Faults. Slip is not measured on the hardware: it is a constant fraction
+  of each move. Jam, stall and film end are seen only by the camera: the device has no sensors and
+  still reports `done`.
+- **Readouts:** what the device knows (state, commanded position, each section's half-steps and
+  coils, the calibration, 102.2 half-steps per mm, an estimate with no microstepping), then under
+  "Simulator truth (not available on the device)" where the film really is.
+
+The window follows the simulator through `subscribe` (the in-process simulator is watched the same
+way, at most 20 times a second) and stops following while it is hidden.

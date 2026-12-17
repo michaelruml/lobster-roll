@@ -5,7 +5,7 @@
     page.set_active(False)              # any other tab: its keys off again
 
 Left, the live view; right, four panels built like DumbConvert's own: Robolobster (the link and its
-state, Calibrate…, Check Calibration… and Copy Diagnostics…), Camera (the body and its exposure), Roll scan (name, frames, strips; Start, Pause, Stop, Retake;
+state, Calibrate…, Check Calibration…, Copy Diagnostics… and, with a simulator only, Simulator…), Camera (the body and its exposure), Roll scan (name, frames, strips; Start, Pause, Stop, Retake;
 the job's questions with a Continue button; its own `RollProgress` under the panel) and Manual (move the
 film, advance one frame, capture one, then open it in Convert).
 
@@ -291,6 +291,7 @@ class CapturePage(QWidget):
     diagnostics_requested = Signal()      # Copy Diagnostics… (phase 10)
     calibrate_requested = Signal()        # Calibrate…: the calibration dialog (lobster_roll.calibration.page)
     check_calibration_requested = Signal()  # Check Calibration…: five advances measured in live view (check_page)
+    simulator_requested = Signal()        # Simulator…: the Simulator window (lobster_roll.sim.window), simulators only
     jog = Signal(float)                   # move the film by mm; negative is back
     advance = Signal()                    # advance one frame
     capture = Signal()                    # capture one frame
@@ -433,6 +434,10 @@ class CapturePage(QWidget):
         lay.addLayout(row)
         lay.addWidget(self.diagnostics_btn)
         self.diagnostics_btn.setEnabled(False)          # set_diagnostics_available() turns it on (phase 10)
+        self.simulator_btn = self._button("Simulator…", self.simulator_requested, "showSimulator",
+                                          "Load film into the simulator, inject faults and see where the film really is")
+        self.simulator_btn.setVisible(False)            # show_simulator_available(): only with a simulator
+        lay.addWidget(self.simulator_btn)
         return frame
 
     def _build_camera(self) -> QFrame:
@@ -679,8 +684,13 @@ class CapturePage(QWidget):
         self.note_label.setVisible(bool(note) and self.connected)
         self._update_buttons()
 
+    def show_simulator_available(self, on: bool):
+        """Whether the connected Robolobster is a simulator the Simulator window can open on."""
+        self.simulator_btn.setVisible(on)
+
     def show_disconnected(self, lost: bool = True):
         """The link is closed. `lost`: it broke (unplugged, timed out), so Reconnect is offered."""
+        self.simulator_btn.setVisible(False)
         self.connected, self.connecting, self.moving = False, False, False
         self.lost = lost
         self.link_label.setText("Disconnected" if lost else "Not connected")

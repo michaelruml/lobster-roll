@@ -62,3 +62,14 @@ ROBOLOBSTER_URL=socket://localhost:5555 .venv/bin/python -m unittest discover -s
 
 Tests that need the switch set it with `unittest.mock.patch.dict(os.environ, ...)`, never in the
 shell that runs the suite; `tests/lr_tests/test_open_device.py` shows how.
+
+## The Capture tab picture
+
+`docs/img/capture-tab.png` is made by `tests/lr_tests/test_capture_page_render.py`: it renders the
+Capture page offscreen, connected to the simulators with a strip in the gate, and checks that every
+button is in the widget tree. The test rewrites the picture only when its pixels change, so after a
+change to the page, run it and commit the new picture with the change:
+
+```sh
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -p "test_capture_page_render.py"
+```

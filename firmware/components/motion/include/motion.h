@@ -65,14 +65,14 @@ typedef enum {
 } motion_err_t;
 
 /* What the motion needs from the calib block: film mm per half-step for each nip, and the trim, a
- * factor on the second nip's steps (the simulator's version 1 block). Never a constant. */
+ * factor on the second nip's steps (protocol/CALIB.md, version 2). Never a constant. */
 typedef struct {
     double mm_per_step[MOTION_NIP_COUNT];
     double trim;
 } motion_calib_t;
 
-/* The built-in estimate, RL_CALIB_EST_HALF_STEPS_PER_MM at both nips and trim 1 (the same values as
- * the default calib block in rl_config.c). */
+/* The built-in estimate, RL_CALIB_EST_HALF_STEPS_PER_MM at both nips and trim 1. The default calib
+ * block in rl_config.c holds the same values rounded to its 1e-9 mm units. */
 void motion_calib_default(motion_calib_t *cal);
 
 /* A distance-over-time profile as pieces of constant acceleration. A trapezoid has three pieces (or

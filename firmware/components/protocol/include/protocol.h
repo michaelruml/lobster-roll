@@ -207,10 +207,10 @@ bool proto_utf8_valid(const char *s, size_t len);
 /* Characters (code points) in a valid UTF-8 string. */
 size_t proto_utf8_chars(const char *s);
 
-/* The calib block (SPEC §5.10): opaque to the host, version 1 here, the simulator's format
- * {"v":1,"mm_per_step":[first,second],"trim":t} (trim optional, default 1). False, with a reason,
- * when the block is not one this device can read. */
-bool proto_calib_parse(const char *block, motion_calib_t *out, const char **why);
+/* The calib block (SPEC §5.10): opaque to the host, version 2 (protocol/CALIB.md, rl_calib.h), the
+ * same format as the simulator's. Fills the motion's calibration and, when `backlash_mm` is not
+ * NULL, the block's backlash. False, with the reason, when the block is not one this device can read. */
+bool proto_calib_parse(const char *block, motion_calib_t *out, double *backlash_mm, const char **why);
 
 #ifdef __cplusplus
 }

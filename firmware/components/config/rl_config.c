@@ -1,7 +1,8 @@
 #include "rl_config.h"
 
+#include "rl_calib.h"
+
 #include <math.h>
-#include <stdio.h>
 #include <string.h>
 
 static const char *const k_names[RL_CFG_KEY_COUNT] = {
@@ -25,11 +26,11 @@ void rl_config_defaults(rl_config_t *cfg)
     cfg->pretension_mm = 0.1;
     cfg->lead_pct = 0.3;
     cfg->calibrated = false;
-    /* The same version 1 block the simulator uses (lobster_roll/sim/robolobster.py, Calib): film mm
-     * per half-step for the first and the second section, and the trim on the second. */
-    const double mm_per_step = 1.0 / RL_CALIB_EST_HALF_STEPS_PER_MM;
-    snprintf(cfg->calib, sizeof(cfg->calib), "{\"v\":1,\"mm_per_step\":[%.17g,%.17g],\"trim\":1.0}",
-             mm_per_step, mm_per_step);
+    /* The built-in estimate as a version 2 calib block (protocol/CALIB.md), the same block the
+     * simulator starts with: TFICAKBNlQCgTZUAAMqaOyChBwC/T2St. */
+    rl_calib_t estimate;
+    rl_calib_estimate(&estimate);
+    rl_calib_encode(&estimate, cfg->calib, sizeof(cfg->calib), NULL);
 }
 
 rl_cfg_key_t rl_cfg_key_from_name(const char *name)

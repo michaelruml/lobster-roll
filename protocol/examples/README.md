@@ -26,8 +26,9 @@ Rules every file follows (the test enforces them):
 - Every line, `\n` included, is at most 512 bytes.
 - Outside `rejected.ndjson`, every request is valid against the request schema.
 - The `calib` values (`"1:est:…"`, `"1:cal:…"`) are placeholders for the opaque block: the host
-  never reads it. A device stores its own format (the simulator's and the firmware's is a JSON
-  object with `"v":1`), so a replay swaps the placeholders for blocks the device can read.
+  never reads it. A device stores its own format (the simulator's and the firmware's is the version
+  2 block of [../CALIB.md](../CALIB.md)), so a replay swaps the placeholders for blocks the device
+  can read, taken from `calib/vectors.ndjson`.
 - Times (`eta_ms`, `uptime_ms`) follow the default settings (cruise 6 mm/s, 20 mm/s², backlash
   0.5 mm) but are illustrative: the keep-alive `ping`s a host sends every 500 ms during motion are
   shown once or twice, not at their real rate. Distances are exact mm; a device rounds them to its
@@ -36,3 +37,10 @@ Rules every file follows (the test enforces them):
 
 Between them, the files use every command, event, error code, `boot` and `stopped` reason and
 config key at least once.
+
+## calib
+
+`calib/vectors.ndjson` holds the golden vectors of the `calib` block ([../CALIB.md](../CALIB.md)),
+one JSON object per line: a readable block with the values it holds, or a refused block with the
+reason a decoder gives. `lobster_roll/calibration/calib_block.py` and the firmware's `calib.c` are
+both tested against them. They are not protocol messages, and the schema test does not read them.

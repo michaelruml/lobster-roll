@@ -7,6 +7,8 @@ the JSON Schemas for every message and golden message examples that both sides a
 |---|---|
 | [SPEC.md](SPEC.md) | The protocol, v1.0: framing, handshake, versioning, commands, events, error codes, states and safety rules. The source of truth. |
 | [schema/](schema/) | JSON Schemas (draft 2020-12): `request`, `reply` and `event.schema.json`, with a `oneOf` branch per command or event. They refer to each other by `$id`, so load all three into one registry. A request the schema rejects is always answered `BAD_ARG` or `UNKNOWN_CMD`; ranges that depend on the device's `limits` are checked by the device. |
+| [CALIB.md](CALIB.md) | The `calib` block, version 2: the layout the calibration wizard writes and the device reads (fixed-point mm per step of each section, trim, backlash, CRC-32, as base64). |
+| [examples/calib/](examples/calib/vectors.ndjson) | Golden vectors of the `calib` block, for `lobster_roll/calibration/calib_block.py` and the firmware's `calib.c`. |
 | [examples/v1.0/](examples/) | Golden NDJSON examples, one file per command plus a few scenarios ([examples/README.md](examples/README.md)). |
 
 `tests/lr_tests/test_protocol_schema.py` validates every golden line against the schemas (needs

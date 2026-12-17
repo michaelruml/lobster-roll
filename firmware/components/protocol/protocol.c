@@ -702,6 +702,7 @@ static cJSON *cmd_config_set(req_t *r)
         return error_reply(r->id, PROTO_ERR_BAD_ARG, "value is required");
     }
     motion_calib_t calib;
+    double calib_backlash_mm = 0.0;
     if (key == RL_CFG_CALIB) {
         if (!cJSON_IsString(value)) {
             return error_reply(r->id, PROTO_ERR_BAD_ARG, "calib must be a string");
@@ -712,7 +713,7 @@ static cJSON *cmd_config_set(req_t *r)
             return error_reply(r->id, PROTO_ERR_BAD_ARG, "calib must be at most %d characters", RL_CALIB_MAX_LEN);
         }
         const char *why = NULL;
-        if (!proto_calib_parse(block, &calib, &why)) {
+        if (!proto_calib_parse(block, &calib, &calib_backlash_mm, &why)) {
             return error_reply(r->id, PROTO_ERR_BAD_ARG, "calib block not readable: %s", why);
         }
     } else if (key == RL_CFG_PITCH_MM && cJSON_IsNull(value)) {
@@ -730,6 +731,7 @@ static cJSON *cmd_config_set(req_t *r)
         snprintf(dev->cfg.calib, sizeof(dev->cfg.calib), "%s", value->valuestring);
         dev->cfg.calibrated = true;
         dev->calib = calib;
+        dev->cfg.backlash_mm = calib_backlash_mm; /* the measured backlash (protocol/CALIB.md) */
     } else if (key == RL_CFG_PITCH_MM && cJSON_IsNull(value)) {
         dev->cfg.pitch_set = false;
         dev->cfg.pitch_mm = 0.0;
@@ -834,13 +836,13 @@ void proto_init(proto_device_t *dev, const proto_io_t *io, const rl_config_t *cf
     memset(dev, 0, sizeof(*dev));
     dev->io = *io;
     dev->cfg = *cfg;
-    if (!proto_calib_parse(dev->cfg.calib, &dev->calib, NULL)) {
+    if (!proto_calib_parse(dev->cfg.calib, &dev->calib, NULL, NULL)) {
         /* Unreadable storage: the built-in estimate, and say so (calibrated false). */
         rl_config_t defaults;
         rl_config_defaults(&defaults);
         memcpy(dev->cfg.calib, defaults.calib, sizeof(dev->cfg.calib));
         dev->cfg.calibrated = false;
-        motion_calib_default(&dev->calib);
+        proto_calib_parse(dev->cfg.calib, &dev->calib, NULL, NULL);
     }
     motion_init(&dev->motion);
     safety_init(&dev->safety, now_us);

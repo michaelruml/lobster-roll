@@ -51,7 +51,7 @@ typedef struct {
     double pretension_mm; /* slack taken up early in an unchanged direction, 0.1 (est.) */
     double lead_pct;      /* the pulling section's lead over the feeding one, 0.3 (est.) */
     bool calibrated;      /* false while calib is the built-in estimate */
-    char calib[RL_CALIB_MAX_LEN + 1]; /* opaque to the host */
+    char calib[RL_CALIB_MAX_LEN + 1]; /* opaque to the host; protocol/CALIB.md */
 } rl_config_t;
 
 /* Fill in the defaults: the values of SPEC §5.12 and the built-in calib estimate. */

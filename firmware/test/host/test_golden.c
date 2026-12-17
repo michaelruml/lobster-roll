@@ -11,9 +11,9 @@
  *   estimate of 102.2 half-steps per mm a 38 mm move reports 38.004 and 6634 ms, as the simulator
  *   does; test_protocol.c pins those.)
  * - `calib`: the files' placeholder blocks ("1:est:...", "1:cal:...") stand for blocks the device
- *   can read. The device's format is the simulator's version 1 block
- *   ({"v":1,"mm_per_step":[a,b],"trim":t}); the replay swaps each placeholder for one, in what it
- *   sends and in what it expects.
+ *   can read. The device's format is the version 2 block of protocol/CALIB.md, the simulator's
+ *   too; the replay swaps each placeholder for one from protocol/examples/calib/vectors.ndjson
+ *   (100 steps per mm, and the "measured" vector), in what it sends and in what it expects.
  * - Where a motion stops early (`stopped`, or a `status` while MOVING), the replay steers the cause
  *   to the file's position: it sends the `stop` or `estop`, drops the link, falls silent or stalls
  *   the step executor at the moment that makes the device report the file's `moved_mm`.
@@ -35,8 +35,8 @@
 #include "unity.h"
 
 #define MAX_FILE_LINES 128
-#define BUILTIN_BLOCK "{\\\"v\\\":1,\\\"mm_per_step\\\":[0.01,0.01],\\\"trim\\\":1.0}"
-#define MEASURED_BLOCK "{\\\"v\\\":1,\\\"mm_per_step\\\":[0.0098,0.0099],\\\"trim\\\":1.002}"
+#define BUILTIN_BLOCK "TFICAICWmACAlpgAAMqaOyChBwBZyfrS"  /* 0.01 mm per step at both sections */
+#define MEASURED_BLOCK "TFICAECJlQDgD5cAgE65O+B1CQBNZH6w" /* 0.0098 and 0.0099, trim 1.002, 0.62 mm */
 
 static fixture_t fx;
 
@@ -146,7 +146,7 @@ static void boot_device(const golden_t *g, proto_io_t *io, char *fw, char *hw, c
     io->serial = serial;
     rl_config_t cfg;
     rl_config_defaults(&cfg);
-    snprintf(cfg.calib, sizeof(cfg.calib), "%s", "{\"v\":1,\"mm_per_step\":[0.01,0.01],\"trim\":1.0}");
+    snprintf(cfg.calib, sizeof(cfg.calib), "%s", BUILTIN_BLOCK);
     proto_boot_reason_t reason = PROTO_BOOT_POR;
     if (is_ev(g->line[0], "boot")) {
         const char *r = fx_str(g->line[0], "reason");

@@ -26,7 +26,7 @@ nothing has run on real hardware yet.
 | `components/executor/` | Runs the active plan on the steppers: a queue of per-tick step targets, filled by the motion task, drained by the step timer's ISR | pure C |
 | `components/transport/` | TinyUSB CDC-ACM (`transport_cdc.c`) or UART0 (`transport_uart.c`) behind one interface, with a receive and a send task | yes |
 | `wokwi/` | The Wokwi project: `diagram.json`, `wokwi.toml`, the ULN2003 + 28BYJ-48 custom chip (`wokwi/README.md`) | no |
-| `components/config/` | Settings (`pitch_mm`, speeds, `backlash_mm`, `pretension_mm`, `lead_pct`, the opaque `calib` block) and their NVS storage | pure C, NVS part ESP-IDF |
+| `components/config/` | Settings (`pitch_mm`, speeds, `backlash_mm`, `pretension_mm`, `lead_pct`, the opaque `calib` block) and their NVS storage; `calib.c` encodes and decodes the calib block (protocol/CALIB.md) | pure C, NVS part ESP-IDF |
 
 The pure-C components have no ESP-IDF dependency: their `CMakeLists.txt` registers an ESP-IDF
 component inside `idf.py` and a plain CMake library otherwise, so the host unit tests
@@ -106,6 +106,7 @@ otherwise CMake fetches them from GitHub at the same releases.
 | `test_motion.c` | The planner against the simulator's numbers (`lobster_roll/sim/robolobster.py`) at the default settings: a 38 mm move reports `eta_ms` 6634 and `moved_mm` 38.004 at the built-in 102.2 half-steps per mm. |
 | `test_safety.c` | The caps, the time limit (profile × 1.5 + 1 s), the keep-alive (1.5 s), the e-stop latch, the drive rule. |
 | `test_protocol.c` | The protocol core end to end: the state table of SPEC §10.2, the error order of §7, framing and the 512-byte cap, hello and the unverified device, keep-alive, time limit, e-stop, disconnect, coils off within 50 ms of the last step, settings and the calib block. |
+| `test_calib.c` | The calib block (`components/config/calib.c`) against `protocol/examples/calib/vectors.ndjson`: every readable vector decodes to exactly its values and encodes back to exactly its block, every refused one gives its reason, the built-in estimate is the first vector and the default setting, and any single changed bit is refused. |
 | `test_golden.c` | Replays every file in `protocol/examples/v1.0/` against the core and compares each reply and event byte for byte (see its header for how the illustrative parts are settled). |
 | `test_uln2003_chip.c` | The Wokwi custom chip (`wokwi/chips/uln2003-28byj48.chip.c`, against the fake Chips API in `wokwi_fake/`) fed with `components/stepper`'s patterns, written line by line as `rl_hal` writes them: signed half-step counts, no false steps from the line bursts, phase errors for skipped phases and patterns outside the table, phase held through coils off, gear ratio 63.68395 (default) or 64. |
 | `test_executor.c` | The core, the executor and a simulated step timer wired as `main.c` wires them: moves step exactly to their final targets, one half-step per tick at most, one reversal in a reverse move; coils on only in `MOVING`/`STOPPING` and off within one 2 ms motion-task period of the last step; e-stop, disconnect and fault turn them off in the call that handles them; a ramped stop never steps back; a stuck step timer ends in the time-limit fault. |
@@ -215,11 +216,20 @@ opens the port (raises DTR); after that, lines written while no host has the por
 
 ## The calib block
 
-The `calib` setting is opaque to the host. On this device it is the simulator's version 1 block,
-`{"v":1,"mm_per_step":[first,second],"trim":t}` (film mm per half-step of each section, and the
-trim on the second); `config.set calib` refuses anything else with `BAD_ARG`, and a stored block
-that cannot be read falls back to the built-in estimate with `calibrated: false`. The golden files
-show placeholder blocks (`"1:est:…"`, `"1:cal:…"`); the replay swaps them for real ones.
+The `calib` setting is opaque to the host. On this device, as on the simulator, it is the version 2
+block of [protocol/CALIB.md](../protocol/CALIB.md): 24 bytes as 32 characters of base64, holding the
+film mm per half-step of each section and the trim on the second as fixed point, the backlash, and
+a CRC-32, because the block lives in NVS. `components/config/calib.c` (`rl_config.h`'s neighbour
+`rl_calib.h`) encodes and decodes it; `test_calib.c` checks it against the golden vectors in
+`protocol/examples/calib/vectors.ndjson`, the same ones `lobster_roll/calibration/calib_block.py`
+is tested against.
+
+`config.set calib` refuses a block it cannot read with `BAD_ARG` and the reason
+(`calib block not readable: checksum does not match`); a readable one is stored, sets
+`backlash_mm` to the block's value and makes `calibrated` true. A stored block that cannot be read
+(damaged, or the version 1 JSON this firmware used before) falls back to the built-in estimate,
+`TFICAKBNlQCgTZUAAMqaOyChBwC/T2St`, with `calibrated: false`. The golden files show placeholder
+blocks (`"1:est:…"`, `"1:cal:…"`); the replay swaps them for real ones.
 
 ## Flash
 

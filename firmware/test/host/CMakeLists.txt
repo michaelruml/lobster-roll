@@ -1,5 +1,6 @@
 # Host unit tests for the pure-C firmware components: motion, safety, protocol (also replayed
-# against the golden NDJSON files in protocol/examples/v1.0/) and the step executor; and for the
+# against the golden NDJSON files in protocol/examples/v1.0/), the calib block (against the golden
+# vectors in protocol/examples/calib/) and the step executor; and for the
 # Wokwi custom chip in wokwi/chips/, against a fake Chips API (wokwi_fake/).
 # They build with the host's own C compiler, no ESP-IDF target needed:
 #
@@ -84,5 +85,8 @@ host_test(test_safety safety config)
 host_test(test_protocol device_fixture)
 host_test(test_golden device_fixture)
 host_test(test_executor executor)
+host_test(test_calib config cjson)
+target_compile_definitions(test_calib PRIVATE
+    CALIB_VECTORS="${FIRMWARE_DIR}/../protocol/examples/calib/vectors.ndjson")
 host_test(test_uln2003_chip stepper)
 target_include_directories(test_uln2003_chip PRIVATE ${CMAKE_CURRENT_LIST_DIR}/wokwi_fake)

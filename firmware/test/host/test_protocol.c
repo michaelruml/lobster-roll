@@ -17,7 +17,8 @@
 
 static fixture_t fx;
 
-#define EXACT_CALIB "{\"v\":1,\"mm_per_step\":[0.01,0.01],\"trim\":1.0}"
+#define EXACT_CALIB "TFICAICWmACAlpgAAMqaOyChBwBZyfrS" /* 0.01 mm per step (protocol/examples/calib/) */
+#define MEASURED_CALIB "TFICAECJlQDgD5cAgE65O+B1CQBNZH6w" /* 0.0098, 0.0099, trim 1.002, 0.62 mm */
 
 void setUp(void)
 {
@@ -433,8 +434,8 @@ static void test_bad_arguments(void)
         "{\"id\":70,\"cmd\":\"config.set\",\"key\":\"pitch_mm\",\"value\":\"38\"}",
         "{\"id\":70,\"cmd\":\"config.set\",\"key\":\"calib\",\"value\":12}",
         "{\"id\":70,\"cmd\":\"config.set\",\"key\":\"calib\",\"value\":\"1:cal:3f9a0c11e2\"}",
-        "{\"id\":70,\"cmd\":\"config.set\",\"key\":\"calib\",\"value\":\"{\\\"v\\\":2,\\\"mm_per_step\\\":[0.01,0.01]}\"}",
-        "{\"id\":70,\"cmd\":\"config.set\",\"key\":\"calib\",\"value\":\"{\\\"v\\\":1,\\\"mm_per_step\\\":[0.01,0]}\"}",
+        "{\"id\":70,\"cmd\":\"config.set\",\"key\":\"calib\",\"value\":\"{\\\"v\\\":1,\\\"mm_per_step\\\":[0.01,0.01]}\"}",
+        "{\"id\":70,\"cmd\":\"config.set\",\"key\":\"calib\",\"value\":\"TFICAECIlQDgD5cAgE65O+B1CQBNZH6w\"}", /* one bit changed */
     };
     rl_config_t before = fx.dev.cfg;
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
@@ -769,7 +770,7 @@ static void test_config_defaults_and_round_trip(void)
 
 static void test_calib_block(void)
 {
-    const char *block = "{\\\"v\\\":1,\\\"mm_per_step\\\":[0.0098,0.0099],\\\"trim\\\":1.002}";
+    const char *block = MEASURED_CALIB;
     char line[300], want[300];
     snprintf(line, sizeof(line), "{\"id\":200,\"cmd\":\"config.set\",\"key\":\"calib\",\"value\":\"%s\"}", block);
     snprintf(want, sizeof(want), "{\"id\":200,\"ok\":true,\"key\":\"calib\",\"value\":\"%s\"}", block);
@@ -780,6 +781,8 @@ static void test_calib_block(void)
     TEST_ASSERT_EQUAL_DOUBLE(0.0098, fx.dev.calib.mm_per_step[0]);
     TEST_ASSERT_EQUAL_DOUBLE(0.0099, fx.dev.calib.mm_per_step[1]);
     TEST_ASSERT_EQUAL_DOUBLE(1.002, fx.dev.calib.trim);
+    /* the block's backlash is the backlash_mm setting now */
+    TEST_ASSERT_EQUAL_DOUBLE(0.62, fx_num(fx_request(&fx, "{\"id\":202,\"cmd\":\"config.get\",\"key\":\"backlash_mm\"}"), "value"));
     /* moves now round to whole steps of 0.0098 mm */
     TEST_ASSERT_EQUAL_DOUBLE(9.996, fx_num(fx_request(&fx, "{\"id\":203,\"cmd\":\"move\",\"mm\":10}"), "moved_mm"));
     TEST_ASSERT_TRUE(fx_run(&fx, 10.0));
@@ -787,8 +790,15 @@ static void test_calib_block(void)
     fx_reboot(&fx, PROTO_BOOT_SW);
     TEST_ASSERT_TRUE(fx.dev.cfg.calibrated);
     TEST_ASSERT_EQUAL_DOUBLE(0.0098, fx.dev.calib.mm_per_step[0]);
-    /* too long */
+    TEST_ASSERT_EQUAL_DOUBLE(0.62, fx.dev.cfg.backlash_mm);
+    /* a damaged block: refused with the reason, nothing changed */
     fx_clear(&fx); /* the done and boot events */
+    const char *bad = fx_request(&fx, "{\"id\":205,\"cmd\":\"config.set\",\"key\":\"calib\",\"value\":"
+                                      "\"TFICAECIlQDgD5cAgE65O+B1CQBNZH6w\"}");
+    TEST_ASSERT_EQUAL_STRING("BAD_ARG", fx_str(bad, "err"));
+    TEST_ASSERT_EQUAL_STRING("calib block not readable: checksum does not match", fx_str(bad, "msg"));
+    TEST_ASSERT_EQUAL_STRING(MEASURED_CALIB, fx.dev.cfg.calib);
+    /* too long */
     char lng[520];
     int n = snprintf(lng, sizeof(lng), "{\"id\":204,\"cmd\":\"config.set\",\"key\":\"calib\",\"value\":\"");
     memset(lng + n, 'x', 401);
@@ -805,7 +815,7 @@ static void test_unreadable_stored_calib_falls_back_to_the_estimate(void)
     fx_init(&fx, &cfg, true);
     fx_clear(&fx);
     TEST_ASSERT_FALSE(fx_bool(fx_request(&fx, "{\"id\":210,\"cmd\":\"status\"}"), "calibrated"));
-    TEST_ASSERT_EQUAL_DOUBLE(1.0 / RL_CALIB_EST_HALF_STEPS_PER_MM, fx.dev.calib.mm_per_step[0]);
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 1.0 / RL_CALIB_EST_HALF_STEPS_PER_MM, fx.dev.calib.mm_per_step[0]);
     rl_config_t defaults;
     rl_config_defaults(&defaults);
     TEST_ASSERT_EQUAL_STRING(defaults.calib, fx_str(fx_request(&fx, "{\"id\":211,\"cmd\":\"config.get\",\"key\":\"calib\"}"), "value"));
@@ -854,22 +864,25 @@ static void test_utf8(void)
 static void test_calib_parse(void)
 {
     motion_calib_t cal;
+    double backlash = 0.0;
     const char *why = NULL;
-    TEST_ASSERT_TRUE(proto_calib_parse("{\"v\":1,\"mm_per_step\":[0.01,0.02]}", &cal, &why));
-    TEST_ASSERT_EQUAL_DOUBLE(1.0, cal.trim);
-    TEST_ASSERT_EQUAL_DOUBLE(0.02, cal.mm_per_step[1]);
+    TEST_ASSERT_TRUE(proto_calib_parse(MEASURED_CALIB, &cal, &backlash, &why));
+    TEST_ASSERT_NULL(why);
+    TEST_ASSERT_EQUAL_DOUBLE(0.0098, cal.mm_per_step[0]);
+    TEST_ASSERT_EQUAL_DOUBLE(0.0099, cal.mm_per_step[1]);
+    TEST_ASSERT_EQUAL_DOUBLE(1.002, cal.trim);
+    TEST_ASSERT_EQUAL_DOUBLE(0.62, backlash);
     rl_config_t defaults;
     rl_config_defaults(&defaults);
-    TEST_ASSERT_TRUE(proto_calib_parse(defaults.calib, &cal, NULL)); /* the built-in block reads back */
-    TEST_ASSERT_EQUAL_DOUBLE(1.0 / RL_CALIB_EST_HALF_STEPS_PER_MM, cal.mm_per_step[0]);
-    const char *bad[] = {"", "1:cal:3f9a0c11e2", "[]", "{\"v\":2,\"mm_per_step\":[0.01,0.01]}",
-                         "{\"mm_per_step\":[0.01,0.01]}", "{\"v\":1,\"mm_per_step\":[0.01]}",
-                         "{\"v\":1,\"mm_per_step\":[0.01,-1]}", "{\"v\":1,\"mm_per_step\":[0.01,0.01],\"trim\":0}",
-                         "{\"v\":1,\"mm_per_step\":[0.01,\"a\"]}"};
-    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
-        TEST_ASSERT_FALSE_MESSAGE(proto_calib_parse(bad[i], &cal, &why), bad[i]);
-        TEST_ASSERT_NOT_NULL(why);
-    }
+    TEST_ASSERT_EQUAL_STRING("TFICAKBNlQCgTZUAAMqaOyChBwC/T2St", defaults.calib); /* the built-in estimate */
+    TEST_ASSERT_TRUE(proto_calib_parse(defaults.calib, &cal, NULL, NULL));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 1.0 / RL_CALIB_EST_HALF_STEPS_PER_MM, cal.mm_per_step[0]);
+    TEST_ASSERT_EQUAL_DOUBLE(0.009784736, cal.mm_per_step[1]);
+    /* every refused block is in test_calib.c; the reasons pass through */
+    TEST_ASSERT_FALSE(proto_calib_parse("{\"v\":1,\"mm_per_step\":[0.01,0.01]}", &cal, NULL, &why));
+    TEST_ASSERT_EQUAL_STRING("not base64", why);
+    TEST_ASSERT_FALSE(proto_calib_parse("TFICAKBNlQCgTZUAAMqaOyChBwAAAAAA", &cal, NULL, &why));
+    TEST_ASSERT_EQUAL_STRING("checksum does not match", why);
 }
 
 int main(void)

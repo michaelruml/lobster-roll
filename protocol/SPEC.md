@@ -374,7 +374,7 @@ Film-level settings, stored on the device (non-volatile, so they survive a reboo
 | `backlash_mm` | number | 0 … 5 | 0.5 | Drive-train play; sets the reverse overshoot (§5.2) and the pre-tension after a change of direction (§8). |
 | `pretension_mm` | number | 0 … `limits.max_tension_mm` | 0.1 | Slack taken up at the start of a move in an unchanged direction; the default `tension` distance. |
 | `lead_pct` | number | 0 … 2 | 0.3 | How far, in percent, the section pulling the film runs ahead of the section feeding it (§8). |
-| `calib` | string | ≤ 400 characters | built-in estimate | An **opaque calibration block** written by the calibration wizard. The host never interprets it. Writing a measured block makes `calibrated` `true`. |
+| `calib` | string | ≤ 400 characters | built-in estimate | An **opaque calibration block** written by the calibration wizard. The host never interprets it outside the wizard; its format (version 2, 32 characters) is in [CALIB.md](CALIB.md). Writing a measured block makes `calibrated` `true` and sets `backlash_mm` to the measured value; a block the device cannot read is refused with `BAD_ARG`. |
 
 - `config.get` with an unknown key, or `config.set` with an unknown key, a wrongly typed value or a
   value outside its range, gives `BAD_ARG`. (Unlike `speed_mm_s` on a move, a setting is never

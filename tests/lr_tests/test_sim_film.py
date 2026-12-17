@@ -8,6 +8,7 @@ then the same simulator behind RobolobsterClient on a LoopbackTransport.
 import math
 import unittest
 
+from lobster_roll.calibration.calib_block import CalibBlock
 from lobster_roll.device import protocol as p
 from lobster_roll.device.client import DeviceCommandError, RobolobsterClient
 from lobster_roll.device.clock import VirtualClock
@@ -282,18 +283,30 @@ class DeviceRulesTest(SimTestCase):
             self.assertEqual(reply.err, p.ErrorCode.NOT_CONFIGURED)
         self.assertIsInstance(self.req(p.Zero), p.ZeroReply)
 
-    def test_calib_block_sets_calibrated_and_the_step_size(self):
+    def test_calib_block_sets_calibrated_the_step_size_and_the_backlash(self):
         self.make()
-        block = '{"v":1,"mm_per_step":[0.01,0.0098],"trim":1.0}'
+        block = CalibBlock(mm_per_step=(0.01, 0.0098), trim=1.0, backlash_mm=0.7).encode()
         reply = self.req(p.ConfigSet, key="calib", value=block)
         self.assertEqual(reply, p.ConfigReply(id=self._id, key="calib", value=block))
         self.assertTrue(self.sim.calibrated)
+        self.assertEqual(self.req(p.ConfigGet, key="backlash_mm"), p.ConfigReply(id=self._id, key="backlash_mm", value=0.7))
         reply = self.req(p.Move, mm=1.0049)
         assert isinstance(reply, p.MotionReply)
         self.assertEqual(reply.moved_mm, 1.0)  # whole 0.01 mm steps now
-        bad = self.req(p.ConfigSet, key="calib", value="not a block")
-        assert isinstance(bad, p.ErrorReply)
-        self.assertEqual(bad.err, p.ErrorCode.BAD_ARG)
+        for bad_block, why in (("not a block", "not base64"),
+                               ('{"v":1,"mm_per_step":[0.01,0.01],"trim":1.0}', "not base64"),  # version 1
+                               ("TFICAKBNlQCgTZUAAMqaOyChBwAAAAAA", "checksum does not match")):
+            with self.subTest(bad_block):
+                bad = self.req(p.ConfigSet, key="calib", value=bad_block)
+                assert isinstance(bad, p.ErrorReply)
+                self.assertEqual((bad.err, bad.msg), (p.ErrorCode.BAD_ARG, f"calib block not readable: {why}"))
+        self.assertEqual(self.sim.config["calib"], block)
+
+    def test_the_built_in_block_is_the_estimate_and_not_calibrated(self):
+        self.make()
+        reply = self.req(p.ConfigGet, key="calib")
+        self.assertEqual(reply, p.ConfigReply(id=self._id, key="calib", value="TFICAKBNlQCgTZUAAMqaOyChBwC/T2St"))
+        self.assertFalse(self.sim.calibrated)
 
 
 class OverLoopbackTest(unittest.TestCase):

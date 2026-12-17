@@ -1,0 +1,24 @@
+{"name":"built-in estimate, 102.2 steps per mm at both sections","block":"TFICAKBNlQCgTZUAAMqaOyChBwC/T2St","mm_per_step":[0.009784736,0.009784736],"trim":1.0,"backlash_mm":0.5}
+{"name":"exactly 100 steps per mm, the golden replay's device","block":"TFICAICWmACAlpgAAMqaOyChBwBZyfrS","mm_per_step":[0.01,0.01],"trim":1.0,"backlash_mm":0.5}
+{"name":"measured, as test_protocol.c writes it","block":"TFICAECJlQDgD5cAgE65O+B1CQBNZH6w","mm_per_step":[0.0098,0.0099],"trim":1.002,"backlash_mm":0.62}
+{"name":"a wizard result, +2 % and -2 % from the estimate","block":"TFICAA9KmAAxUZIAAMqaO8AnCQDPSblY","mm_per_step":[0.009980431,0.009589041],"trim":1.0,"backlash_mm":0.6}
+{"name":"smallest values","block":"TFICAAEAAAABAAAAAQAAAAAAAABAYVY/","mm_per_step":[1e-09,1e-09],"trim":1e-09,"backlash_mm":0.0}
+{"name":"largest values","block":"TFICAP///////////////0BLTACZK5Vw","mm_per_step":[4.294967295,4.294967295],"trim":4.294967295,"backlash_mm":5.0}
+{"name":"empty","block":"","why":"not a calibration block"}
+{"name":"the old version 1 JSON block","block":"{\"v\":1,\"mm_per_step\":[0.01,0.01],\"trim\":1.0}","why":"not base64"}
+{"name":"a golden-file placeholder","block":"1:cal:3f9a0c11e2","why":"not base64"}
+{"name":"a line break at the end","block":"TFICAECJlQDgD5cAgE65O+B1CQBNZH6w\n","why":"not base64"}
+{"name":"padding missing","block":"TFICAECJlQDgD5cAgE65O+B1CQBNTQ","why":"not base64"}
+{"name":"a second spelling of the same bytes","block":"TR==","why":"not base64"}
+{"name":"wrong magic","block":"WFICAKBNlQCgTZUAAMqaOyChBwDDD08D","why":"not a calibration block"}
+{"name":"version 1","block":"TFIBAKBNlQCgTZUAAMqaOyChBwDdkuJH","why":"not a version 2 calibration block"}
+{"name":"version 3","block":"TFIDAKBNlQCgTZUAAMqaOyChBwBe+TZC","why":"not a version 2 calibration block"}
+{"name":"cut short","block":"TFICAKBNlQCgTZUAAMqaOyChBwC/","why":"not 24 bytes"}
+{"name":"3 bytes too many","block":"TFICAKBNlQCgTZUAAMqaOyChBwC/T2StAAAA","why":"not 24 bytes"}
+{"name":"one bit changed","block":"TFICAECIlQDgD5cAgE65O+B1CQBNZH6w","why":"checksum does not match"}
+{"name":"checksum of 0","block":"TFICAKBNlQCgTZUAAMqaOyChBwAAAAAA","why":"checksum does not match"}
+{"name":"reserved byte set","block":"TFICAaBNlQCgTZUAAMqaOyChBwD8hMIq","why":"reserved byte is not 0"}
+{"name":"first section 0 mm per step","block":"TFICAAAAAACgTZUAAMqaOyChBwCkbTGx","why":"film mm per step must be above 0"}
+{"name":"second section 0 mm per step","block":"TFICAKBNlQAAAAAAAMqaOyChBwDi7Mzv","why":"film mm per step must be above 0"}
+{"name":"trim 0","block":"TFICAKBNlQCgTZUAAAAAACChBwDIMwWv","why":"trim must be above 0"}
+{"name":"backlash above 5 mm","block":"TFICAKBNlQCgTZUAAMqaO0FLTABhHAaZ","why":"backlash_mm must be 0 to 5"}

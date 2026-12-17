@@ -7,10 +7,11 @@ protocol it models two things separately:
 - **What the device knows** (the firmware's view): the commanded position, a trapezoidal profile for
   every motion, the per-move, raw-move and tension caps, the time limit, the keep-alive watchdog,
   and how a film move is split between the two transport sections: each section's `mm_per_step`
-  and the trim from the `calib` block, the downstream section running `lead_pct` ahead and starting
-  `pretension_mm` early (`backlash_mm` early after a change of direction), and the forward finish
-  of every reverse move. "Downstream" is by the direction of travel: the second section going
-  forward, the first going back.
+  and the trim from the `calib` block (protocol/CALIB.md, read with the same decoder rules as the
+  firmware's), the downstream section running `lead_pct` ahead and starting `pretension_mm` early
+  (`backlash_mm` early after a change of direction), and the forward finish of every reverse move.
+  "Downstream" is by the direction of travel: the second section going forward, the first going
+  back. Writing a `calib` block also sets `backlash_mm` to the block's value.
 - **What really happens to the film** (`FilmTruth`, hidden from the protocol): the true mm per step
   and the gearbox backlash of each section, slip, where the strip is, and which section holds it.
   The device cannot see any of it, so it reports `done` when the film is jammed, has stalled between
@@ -33,7 +34,6 @@ when none runs); without `at_mm` they fire at once.
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 import threading
@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from lobster_roll import DEVICE_NAME
+from lobster_roll.calibration.calib_block import CalibBlock, CalibBlockError
 from lobster_roll.device import protocol as p
 from lobster_roll.device.clock import Clock, RealClock, VirtualClock
 from lobster_roll.device.transport import LoopbackTransport, Transport, TransportError
@@ -94,37 +95,6 @@ DEFAULT_SETTINGS: dict[str, p.ConfigValue] = {
     "pretension_mm": 0.1,
     "lead_pct": 0.3,
 }
-
-
-# --- The calibration block ------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Calib:
-    """What the opaque `calib` block holds on this device: film mm per step for each section, and the
-    trim, a factor on the second section's steps. The host never reads it (SPEC §5.10)."""
-
-    mm_per_step: tuple[float, float] = (DEFAULT_MM_PER_STEP, DEFAULT_MM_PER_STEP)
-    trim: float = 1.0
-
-    def to_block(self) -> str:
-        return json.dumps({"v": 1, "mm_per_step": list(self.mm_per_step), "trim": self.trim}, separators=(",", ":"))
-
-    @classmethod
-    def from_block(cls, block: str) -> Calib:
-        """Raises ValueError when the block is not one this device can read."""
-        obj = json.loads(block)
-        if not isinstance(obj, dict) or obj.get("v") != 1:
-            raise ValueError("not a version 1 calibration block")
-        mps = obj.get("mm_per_step")
-        trim = obj.get("trim", 1.0)
-        if not (isinstance(mps, list) and len(mps) == 2 and all(_positive(v) for v in mps) and _positive(trim)):
-            raise ValueError("mm_per_step must be two positive numbers and trim a positive number")
-        return cls(mm_per_step=(float(mps[0]), float(mps[1])), trim=float(trim))
-
-
-def _positive(value: object) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) and value > 0
 
 
 # --- Film truth -----------------------------------------------------------------------------------
@@ -408,9 +378,9 @@ class SimRobolobster:
         self.hw = hw
 
         self.config: dict[str, p.ConfigValue] = dict(DEFAULT_SETTINGS)
-        self.config["calib"] = Calib().to_block()
+        self._calib = CalibBlock.estimate()
+        self.config["calib"] = self._calib.encode()
         self.calibrated = False
-        self._calib = Calib()
 
         self._lock = threading.RLock()
         self._boot_at = self.clock.now()
@@ -1014,8 +984,8 @@ class SimRobolobster:
         if key == "calib":
             assert isinstance(value, str)
             try:
-                calib = Calib.from_block(value)
-            except ValueError as e:
+                calib = CalibBlock.decode(value)
+            except CalibBlockError as e:
                 problem = f"calib block not readable: {e}"
         if problem is not None:
             return _error(req.id, p.ErrorCode.BAD_ARG, problem)
@@ -1025,6 +995,7 @@ class SimRobolobster:
         if calib is not None:
             self._calib = calib
             self.calibrated = True
+            self.config["backlash_mm"] = calib.backlash_mm  # the measured backlash (protocol/CALIB.md)
         return p.ConfigReply(id=req.id, key=key, value=value)
 
     def _setting(self, key: str) -> float:

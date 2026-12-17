@@ -22,7 +22,8 @@
 - **Cameras:** which bodies work, the USB mode each brand needs, and what to do when macOS holds the
   camera: [docs/CAMERAS.md](docs/CAMERAS.md).
 - **Without hardware:** `LOBSTER_ROLL_SIMULATE=1 .venv/bin/python -m lobster_roll` runs the app on the
-  simulated Robolobster; see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+  simulated Robolobster, and `--device socket://localhost:5555` connects it to a simulator or the
+  firmware in QEMU served on that port; see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 - **Checks:** with `requirements-dev.txt` installed, `.venv/bin/ruff check .` lints everything outside
   `vendor/`, and `.venv/bin/pyright` type-checks Lobster Roll's own code (`lobster_roll/` and
   `tests/lr_tests/`, see `pyrightconfig.json`).

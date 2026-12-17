@@ -26,20 +26,63 @@ checks the switch with `lobster_roll.simulating()`; the variable name is `lobste
 ## How the app opens the Robolobster
 
 Every part of the app gets its client from `open_device()` in `lobster_roll/device/__init__.py`,
-never by building a transport itself:
+never by building a transport itself. The first of these that applies decides:
 
+- An address: the `device=` argument, or else `LOBSTER_ROLL_DEVICE` (which `--device URL` sets; see
+  [Connecting by address](#connecting-by-address---device)). It wins over `LOBSTER_ROLL_SIMULATE`.
 - With `LOBSTER_ROLL_SIMULATE=1`: the in-process simulator above. Closing the client and calling
   `connect()` again reaches the same simulated device (like unplugging and replugging the cable;
   only the first connection gets `boot "por"`), and closing it mid-motion stops the motion at once,
   as a DTR drop does.
 - Otherwise: the first port `discover_devices()` lists, that is a USB serial port whose product
   string is `Robolobster` (sorted by path; a warning is logged when there are several). With none
-  plugged in it raises `DeviceNotFoundError`, whose message names the variable.
+  plugged in it raises `DeviceNotFoundError`, whose message names both variables.
 
 `open_device()` does not connect: call `client.connect()`, which opens the link and runs `hello`
 (and raises `DeviceVersionError` on a major protocol mismatch). Keyword arguments go to
 `RobolobsterClient` (`on_event`, `on_disconnect`, ...), and `clock` replaces `RealClock` (tests pass
 a `VirtualClock`, which drives the simulator too).
+
+## Connecting by address: `--device`
+
+```sh
+.venv/bin/python -m lobster_roll --device socket://localhost:5555
+LOBSTER_ROLL_DEVICE=socket://localhost:5555 .venv/bin/python -m lobster_roll   # the same
+```
+
+The address is any URL pyserial's `serial_for_url` opens: a port path (`/dev/cu.usbmodem…`),
+`socket://host:port` (the simulator over TCP, or the firmware in QEMU) or `rfc2217://host:port`.
+`open_device()` opens it with `SerialTransport`, the transport real ports use, so the app takes the
+same path to all of them. The launcher reads `--device` (and `--check-connection`) before DumbConvert
+starts and passes the address on as `LOBSTER_ROLL_DEVICE`; the other arguments still go to
+DumbConvert. An address pyserial cannot open (an unknown scheme, `socket://` without a port) is
+refused at once with `DeviceAddressError`; one where nothing answers fails on `connect()` with
+`DeviceDisconnectedError`, naming the address.
+
+`--check-connection` connects to the Robolobster the app would use, runs `hello`, prints one line
+and exits (0 when it answered, 1 when not) without starting Qt:
+
+```sh
+.venv/bin/python -m lobster_roll --device socket://localhost:5555 --check-connection
+# Robolobster 0.1.0 (hw SIM, serial 51D000000001, protocol 1.0, not calibrated) at socket://localhost:5555, simulated
+```
+
+`client.simulated` is true when the device's `hello` reports a `hw` containing `sim`: the
+simulator sends `SIM`, in process and over TCP. The protocol has no field for it, and real hardware
+(`AIO-A`, ...) and the firmware in QEMU (`CONFIG_ROBOLOBSTER_HW_REV`, `AIO-A` by default) never
+contain `sim`.
+
+**The firmware in QEMU.** Start it with `tools/run_qemu.sh` (it serves the `uart` build on
+`socket://localhost:5555`; see [firmware/README.md](../firmware/README.md#qemu)), then:
+
+```sh
+tools/run_qemu.sh
+.venv/bin/python -m lobster_roll --device socket://localhost:5555
+tools/run_qemu.sh --stop
+```
+
+On macOS QEMU's timers run slow and every move ends in the firmware's `TIMEOUT` fault, so use a
+Linux host for anything that moves.
 
 ## Other simulated targets
 
@@ -49,7 +92,8 @@ The same client reaches a simulator over TCP, as it reaches the firmware in QEMU
 .venv/bin/python -m lobster_roll.sim --tcp 5555 [--fault KIND[:key=value,...]] [--unverified]
 ```
 
-then `RobolobsterClient(SerialTransport("socket://localhost:5555"))`. The protocol conformance suite
+then start the app with `--device socket://localhost:5555`, or in code
+`open_device(device="socket://localhost:5555")`. The protocol conformance suite
 runs against any of them through `ROBOLOBSTER_URL` (see [protocol/README.md](../protocol/README.md)):
 
 ```sh

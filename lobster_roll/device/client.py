@@ -281,6 +281,16 @@ class RobolobsterClient:
         return self.has_cap("unverified")
 
     @property
+    def simulated(self) -> bool:
+        """True when the last `hello` came from a simulator: its `hw` contains `sim` (the simulator sends `SIM`).
+
+        The protocol has no field for it; real hardware revisions (`AIO-A`, ...) and the firmware in
+        QEMU never contain `sim`. False before the first `hello`.
+        """
+        info = self.info
+        return info is not None and "sim" in info.hw.lower()
+
+    @property
     def caps(self) -> tuple[str, ...]:
         return () if self.info is None else self.info.caps
 

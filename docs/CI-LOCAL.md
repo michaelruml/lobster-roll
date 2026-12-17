@@ -129,3 +129,10 @@ no longer runs on push or pull request. On GitHub it runs nightly (03:47 UTC, `s
 
 The macOS tests run on the Mac at every phase gate: the playbook runner runs `unittest` (the whole
 suite, offscreen), `ruff check .` and `pyright` before it starts the next phase.
+
+## 2026-12-17: macOS job on GitHub only by hand
+
+The nightly schedule is gone (Michael, 2026-12-17). macOS tests run on the Mac at every phase gate (the
+runner's `unittest`, `ruff check .` and `pyright`), and on GitHub only when started by hand: Actions tab →
+Lobster Roll → Run workflow (runs Linux and macOS, 30-minute limit on macOS). Every push still runs
+`test (ubuntu-latest)`, `firmware`, `firmware-qemu` and `negpy`. Wokwi's nightly 02:17 UTC run is unchanged.

@@ -6,7 +6,7 @@
 # conformance suite against the uart build in Espressif QEMU. The Wokwi simulation runs nightly in
 # wokwi.yml instead, because of its CI-minute quota. A later phase adds the Linux-portability job here.
 # The macOS test job does not run on push or pull request: GitHub's macOS arm64 runners are often
-# unavailable, and a job that is never picked up fails the whole run. It runs nightly and by hand;
+# unavailable, and a job that is never picked up fails the whole run. It runs only by hand;
 # the phase gates run the same tests on the Mac (docs/CI-LOCAL.md).
 name: Lobster Roll
 
@@ -15,8 +15,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:               # start it by hand from the Actions tab (Linux and macOS)
-  schedule:
-    - cron: "47 3 * * *"           # nightly macOS test job only; wokwi.yml has 02:17
 
 concurrency:                       # a newer push to the same pull request stops the older run
   group: lobster-roll-${{ github.ref }}
@@ -28,8 +26,8 @@ jobs:
     strategy:
       fail-fast: false             # see every platform's result, not just the first failure
       matrix:
-        # push / pull request: Linux only; nightly: macOS only; by hand: both.
-        os: ${{ fromJSON(github.event_name == 'schedule' && '["macos-latest"]' || github.event_name == 'workflow_dispatch' && '["macos-latest", "ubuntu-latest"]' || '["ubuntu-latest"]') }}
+        # push / pull request: Linux only; by hand (Actions tab): Linux and macOS.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-latest", "ubuntu-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 40 }}
     env:
@@ -105,7 +103,6 @@ jobs:
     # NegPy's own tests, for the copy in vendor/negpy that DumbConvert changes, as upstream's
     # tests.yml runs them. Linux x86-64 is the one platform where its OpenCV comparisons and
     # recorded pins apply (elsewhere they skip).
-    if: github.event_name != 'schedule'   # the nightly run is the macOS test job only
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -126,7 +123,6 @@ jobs:
     # The Robolobster firmware (firmware/README.md): both ESP-IDF build profiles, then the host unit
     # tests of the pure-C components. Everything runs inside Espressif's image, at the ESP-IDF
     # release the firmware is developed with; it also has the host compiler and CMake the tests need.
-    if: github.event_name != 'schedule'   # the nightly run is the macOS test job only
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: espressif/idf:v5.5.7
@@ -171,7 +167,6 @@ jobs:
     # Espressif QEMU, whose UART0 is a TCP socket (tools/run_qemu.sh, firmware/README.md). QEMU has
     # no USB and no GPIO, so this covers the protocol core, the motion planner, the executor and the
     # step timer, not the coils or the product's USB link.
-    if: github.event_name != 'schedule'   # the nightly run is the macOS test job only
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: espressif/idf:v5.5.7

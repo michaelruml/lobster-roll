@@ -18,7 +18,7 @@ releases can be merged often.
 | `lobster_roll/` | The Lobster Roll package. Everything new goes here. | Lobster Roll. |
 | `lobster_roll/__main__.py` | The launcher, `python -m lobster_roll`. Gives the app its own name (so its data, session, recovery file and log live in a `Lobster Roll` folder), installs the hooks, then starts DumbConvert's `main()`. | Lobster Roll. |
 | `lobster_roll/prefs.py` | `settings()`: the only way `lobster_roll` code reads or writes preferences. Tests swap it for an isolated store. | Lobster Roll. |
-| `lobster_roll/device/` | The link to Robolobster: the transport (pyserial) and `RobolobsterClient`, the only code that knows the protocol. | Lobster Roll. |
+| `lobster_roll/device/` | The link to Robolobster: the transport (pyserial), `RobolobsterClient` (the only code that knows the protocol) and the `Clock` it waits on (`RealClock`, or `VirtualClock` in tests). | Lobster Roll. |
 | `lobster_roll/camera/` | The camera interface and its backends: libgphoto2 (through `vendor/negpy-capture`) and a simulated camera. macOS-only code goes in `lobster_roll/camera/macos*`. | Lobster Roll. |
 | `lobster_roll/capture/` | The Capture tab, Manual mode, the Roll scan job, and `handoff.hand_over()`, which gives a finished roll to DumbConvert. | Lobster Roll. |
 | `lobster_roll/advance/` | Frame-advance strategies: how far to move the film to the next frame (fixed pitch, corrected from the camera image, and so on). | Lobster Roll. |

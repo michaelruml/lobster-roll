@@ -4993,9 +4993,12 @@ class MainWindow(QMainWindow):
             self.tab_buttons.append(b)
         self.tab_buttons[0].setChecked(True)
         # LOBSTER-ROLL HOOK: capture-tab. "Capture", last in the tuple above, is tab 4, so 0-3 keep
-        # their meaning; its page is main_stack page 3 and its button comes first in the row.
+        # their meaning; its page is main_stack page 3 and its button comes first in the row. Manual
+        # mode runs the page's buttons on the devices; it opens nothing until Connect is clicked.
+        from lobster_roll.capture.manual import ManualMode
         from lobster_roll.capture.page import CapturePage
         self.capture_page = CapturePage(self)
+        self.capture_manual = ManualMode(self.capture_page, self)
         self.main_stack.addWidget(self.capture_page)
         plate_lay.insertWidget(0, self.tab_buttons[4])
         sep = QFrame()                                # the save icon: part of the bar, after a hairline
@@ -5205,6 +5208,9 @@ class MainWindow(QMainWindow):
         row(lay, "Scanning light", "Your light panel: white or RGB LEDs.", self.light_tabs,
             tip="White: a broadband light panel. RGB: separate red, green and blue LEDs. "
                 "The conversion separates the film's colours to match")
+        # LOBSTER-ROLL HOOK: manual-folder. Where Capture Frame on the Capture tab saves single frames.
+        from lobster_roll.capture.manual import build_settings_row
+        build_settings_row(row, lay, self)
 
         # Look
         lay = section("Look")

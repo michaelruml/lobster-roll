@@ -103,7 +103,11 @@ flowchart LR
   `capture`, ...), which only queue work, and gets the results back as signals (`live_frame(QImage)`,
   `controls_changed(dict)`, `captured(Path)`, `error(str)`, `claimed(str)`). Live view is
   latest-frame-only: one frame at a time is on its way to the screen, newer ones replace the one
-  waiting, so a fast body never builds a queue behind a slow paint.
+  waiting, so a fast body never builds a queue behind a slow paint. Manual mode
+  (`lobster_roll/capture/manual.py`, `ManualMode`) runs the Robolobster client's blocking calls on
+  one command thread of its own (connect, a move and the wait for its end, reset); Stop and
+  Emergency Stop each run at once on a short thread of their own, never behind that queue. Results
+  and the client's events come back to the GUI as queued signals. Nothing starts until Connect.
 
 ## Film path
 

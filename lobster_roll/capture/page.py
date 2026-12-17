@@ -5,7 +5,8 @@
     page.set_active(False)              # any other tab: its keys off again
 
 Left, the live view; right, three panels built like DumbConvert's own: Robolobster (the link and its
-state), Camera (the body and its exposure) and Manual (move the film, advance one frame, capture one).
+state), Camera (the body and its exposure) and Manual (move the film, advance one frame, capture one,
+then open it in Convert).
 
 The page only shows state and asks for things: every button emits a film-level signal (`jog(mm)`,
 `advance()`, `capture()`, `stop()`, `estop()`, ...), and Manual mode (`lobster_roll.capture.manual`) runs
@@ -17,6 +18,8 @@ DumbConvert's own keys (← → Space Return…) are off there: set_tab enables 
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPen, QShortcut
@@ -61,6 +64,7 @@ CONTROL_ROWS = (
 )
 
 ESTOP_TIP = "Stops the film at once. Reset to carry on."
+ESTOP_NOTE = "Emergency stop is on. Reset to carry on."
 UNVERIFIED_NOTE = f"This {DEVICE_NAME} has not been set up yet. Moves are disabled."
 UNCALIBRATED_NOTE = "Not calibrated yet. Use Calibrate… for accurate frame spacing."
 STATUS_MS = 5000                         # how long a status message stays
@@ -261,6 +265,7 @@ class CapturePage(QWidget):
     stop = Signal()
     estop = Signal()
     control_chosen = Signal(str, str)     # a camera setting picked: (control, the body's own label)
+    open_in_convert = Signal()            # Open in Convert: the last frame captured, as a single frame
 
     def __init__(self, main_window: QWidget):
         super().__init__()
@@ -344,7 +349,7 @@ class CapturePage(QWidget):
         text.addWidget(self.version_label)
         lay.addLayout(text)
         self.estop_label = _Tinted("danger")
-        self.estop_label.setText("Emergency stop is on. Reset to carry on.")
+        self.estop_label.setText(ESTOP_NOTE)
         self.estop_label.setVisible(False)
         lay.addWidget(self.estop_label)
         self.note_label = _Tinted("warn")
@@ -434,6 +439,10 @@ class CapturePage(QWidget):
         row.addWidget(self.advance_btn, 1)
         row.addWidget(self.capture_btn, 1)
         lay.addLayout(row)
+        self.open_btn = self._button("Open in Convert", self.open_in_convert, "openInConvert",
+                                     "Add the frame you captured last to Convert, as a single frame")
+        self.open_btn.setEnabled(False)                 # show_captured() offers it after a capture
+        lay.addWidget(self.open_btn)
         self.stop_btn = self._button("Stop", self.stop, "stopFilm", "Stop the film (Esc)")
         self.estop_btn = EstopButton("Emergency Stop", self.estop.emit)
         self.estop_btn.setObjectName("emergencyStop")
@@ -505,11 +514,13 @@ class CapturePage(QWidget):
         self.note_label.setVisible(False)
         self._update_buttons()
 
-    def show_estop(self, on: bool):
-        """The emergency stop latched (on) or was cleared by Reset (off)."""
+    def show_estop(self, on: bool, text: str = ESTOP_NOTE):
+        """The emergency stop latched (on) or was cleared by Reset (off). `text` says why the film
+        stopped when it was not the emergency stop (a fault, which Reset clears the same way)."""
         self.estopped = on
         if on:
             self.moving = False
+            self.estop_label.setText(text)
         self.estop_label.setVisible(on)
         self._update_buttons()
 
@@ -553,6 +564,11 @@ class CapturePage(QWidget):
 
     def show_frame(self, image: QImage):
         self.viewer.show_frame(image)
+
+    def show_captured(self, path: Path):
+        """A frame was saved at `path`: Open in Convert is offered for it."""
+        self.open_btn.setEnabled(True)
+        self.open_btn.setToolTip(f"Add {path.name} to Convert, as a single frame")
 
     def set_diagnostics_available(self, on: bool):
         self.diagnostics_btn.setEnabled(on)

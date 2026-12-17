@@ -1,7 +1,8 @@
 # Lobster Roll's own CI: lint, type checks for lobster_roll/ and tests/lr_tests/, and the whole test
 # suite (DumbConvert's and Lobster Roll's) on macOS and Linux, plus NegPy's own tests. Upstream's
 # workflow files stay as DumbConvert ships them and are disabled on this fork (docs/UPSTREAM.md).
-# The protocol check runs next to the hook check; later phases add the firmware, firmware-qemu and
+# The protocol check runs next to the hook check. The firmware job builds the Robolobster firmware
+# (both ESP-IDF profiles) and runs its host unit tests; later phases add the firmware-qemu and
 # Linux-portability jobs here.
 name: Lobster Roll
 
@@ -112,3 +113,46 @@ jobs:
       - name: NegPy tests
         working-directory: vendor/negpy
         run: uv run pytest -q -p no:cacheprovider
+
+  firmware:
+    # The Robolobster firmware (firmware/README.md): both ESP-IDF build profiles, then the host unit
+    # tests of the pure-C components. Everything runs inside Espressif's image, at the ESP-IDF
+    # release the firmware is developed with; it also has the host compiler and CMake the tests need.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: espressif/idf:v5.5.7
+    defaults:
+      run:
+        shell: bash
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v4
+
+      # The image's entrypoint (which loads ESP-IDF's environment) does not run for a job's steps,
+      # so each step loads it itself. The first build fetches espressif/esp_tinyusb from the ESP
+      # Component Registry, at the version dependencies.lock pins.
+      - name: Build (product)
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py -B build-product -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.product" build
+
+      - name: Build (uart)
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py -B build-uart -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.uart" build
+
+      # Unity and cJSON come from the image's ESP-IDF ($IDF_PATH), nothing is fetched.
+      - name: Host unit tests
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          cmake -S test/host -B build-host
+          cmake --build build-host
+          ctest --test-dir build-host --output-on-failure
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: robolobster-firmware
+          path: |
+            firmware/build-product/*.bin
+            firmware/build-uart/*.bin
+          if-no-files-found: error

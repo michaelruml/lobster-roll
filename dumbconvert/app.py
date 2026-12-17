@@ -5212,6 +5212,10 @@ class MainWindow(QMainWindow):
         from lobster_roll.capture.manual import build_settings_row
         build_settings_row(row, lay, self)
 
+        # LOBSTER-ROLL HOOK: frame-advance. How far the film moves between frames, film format, strips.
+        from lobster_roll.advance import settings_panel
+        self.frame_advance = settings_panel.build(section("Frame advance"), row, self)
+
         # Look
         lay = section("Look")
         self.accent_picker = AccentPicker(pref("accent"))

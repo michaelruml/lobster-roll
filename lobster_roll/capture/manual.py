@@ -30,6 +30,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Signal
 from PySide6.QtWidgets import QFileDialog, QLabel, QPushButton, QWidget
 
 from lobster_roll import DEVICE_NAME, prefs, simulating
+from lobster_roll.advance.strategy import DEFAULT_PRESET, PRESETS, preset_pitch_mm, selected_preset
 from lobster_roll.camera.base import Capability, CameraInfo
 from lobster_roll.capture.camera_worker import CameraWorker, Opener
 from lobster_roll.capture.page import CapturePage, moved_text
@@ -51,7 +52,6 @@ __all__ = [
     "DISCONNECTED_STATUS",
     "DISCONNECTED_TOAST",
     "MANUAL_DIR_KEY",
-    "PITCH_KEY",
     "DeviceFactory",
     "ManualMode",
     "advance_pitch_mm",
@@ -69,8 +69,7 @@ log = logging.getLogger("lobster_roll.capture.manual")
 DeviceFactory = Callable[..., RobolobsterClient]
 
 MANUAL_DIR_KEY = "capture/manual_dir"     # where Capture Frame saves single frames ("" or unset: the default)
-PITCH_KEY = "advance/pitch_mm"            # one frame, for Advance One Frame
-DEFAULT_PITCH_MM = 38.0                   # 35 mm film, the standard pitch
+DEFAULT_PITCH_MM = PRESETS[DEFAULT_PRESET].pitch_mm     # 38 mm: 35 mm film, the standard pitch
 STEM = "frame-"                           # single frames are frame-0001, frame-0002, ...
 DIGITS = 4
 
@@ -111,13 +110,9 @@ def set_manual_dir(path: Path | str | None) -> None:
 
 
 def advance_pitch_mm() -> float:
-    """How far Advance One Frame moves the film (default 38 mm, 35 mm film)."""
-    try:
-        pitch = float(str(prefs.settings().value(PITCH_KEY, DEFAULT_PITCH_MM)))
-    except (TypeError, ValueError) as e:
-        log.warning("%s is not a number (%s); using %g mm", PITCH_KEY, e, DEFAULT_PITCH_MM)
-        return DEFAULT_PITCH_MM
-    return pitch if pitch > 0 else DEFAULT_PITCH_MM
+    """How far Advance One Frame moves the film: the distance of the format chosen in Settings › Frame
+    advance (default 38 mm, 35 mm film). Frame detection, not written yet, moves by it too."""
+    return preset_pitch_mm(selected_preset())
 
 
 _NUMBERED = re.compile(rf"^{re.escape(STEM)}(\d+)(\.|$)", re.IGNORECASE)

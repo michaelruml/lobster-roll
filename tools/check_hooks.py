@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parent.parent
 HOOKS = {
     "dumbconvert/__init__.py": ("settings-identity",),
     "dumbconvert/app.py": ("about", "capture-tab", "capture-tab-switch", "capture-tab-toolbars",
-                           "manual-folder"),
+                           "frame-advance", "manual-folder"),
 }
 
 MARKER = re.compile(r"#\s*LOBSTER-ROLL HOOK:\s*([A-Za-z0-9_-]+)")

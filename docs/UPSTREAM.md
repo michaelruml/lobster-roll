@@ -72,6 +72,7 @@ both this table and that list.
 | `capture-tab-switch` | `dumbconvert/app.py` (`set_tab`) | Maps tab 4 to page 3 (`{2: 1, 3: 2, 4: 3}`) and, at the end of `set_tab`, calls `capture_page.set_active(index == 4)`, so the page's own keys are on only there. DumbConvert's keys stay off on Capture (`working = index in (0, 1)`). |
 | `capture-tab-toolbars` | `dumbconvert/app.py` (`_update_toolbars`) | No toolbar and no Pro tools while the Capture page shows. |
 | `manual-folder` | `dumbconvert/app.py` (`_build_settings`, Scanning setup) | Adds the "Manual captures" row (`lobster_roll.capture.manual.build_settings_row`): the folder Capture Frame saves single frames in, and Choose…. |
+| `frame-advance` | `dumbconvert/app.py` (`_build_settings`, after Scanning setup) | Adds the "Frame advance" section (`lobster_roll.advance.settings_panel.build`) as `self.frame_advance`: Fixed / Detect, film format, distance, frames per strip and leader. |
 
 **Seams with no marker.** Upstream names Lobster Roll relies on without editing them. If a merge
 renames or changes one, the tests in `tests/lr_tests/` usually fail; check them by hand anyway.

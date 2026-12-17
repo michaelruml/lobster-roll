@@ -149,3 +149,50 @@ class FrameDetectionStubTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelectionSettingsTest(unittest.TestCase):
+    """What Settings › Frame advance chooses: the strategy, the format and the leader."""
+
+    def setUp(self):
+        prefs.settings().remove("advance")
+        self.addCleanup(prefs.settings().remove, "advance")
+
+    def test_defaults(self):
+        self.assertEqual(strategy.selected_preset(), "35 mm")
+        self.assertEqual(strategy.selected_strategy(), strategy.FIXED)
+        self.assertEqual(strategy.leader_mm(), 70.0)
+        chosen = strategy.current_strategy()
+        self.assertIsInstance(chosen, FixedIncrement)
+        self.assertEqual(chosen.next_move_mm(AdvanceContext(frame=2)), 38.0)
+
+    def test_saved_choices(self):
+        strategy.set_selected_preset("120 6×9")
+        strategy.set_selected_strategy(strategy.DETECT)
+        strategy.set_leader_mm(90)
+        self.assertEqual(strategy.selected_preset(), "120 6×9")
+        self.assertEqual(strategy.leader_mm(), 90.0)
+        chosen = strategy.current_strategy()
+        self.assertIsInstance(chosen, FrameDetection)
+        self.assertEqual(chosen.next_move_mm(AdvanceContext(frame=2)), 92.0)
+
+    def test_bad_values_are_refused_or_ignored(self):
+        with self.assertRaises(KeyError):
+            strategy.set_selected_preset("8 mm")
+        with self.assertRaises(ValueError):
+            strategy.set_selected_strategy("guess")
+        with self.assertRaises(ValueError):
+            strategy.set_leader_mm(-1)
+        store = prefs.settings()
+        store.setValue("advance/preset", "8 mm")
+        store.setValue("advance/strategy", "guess")
+        store.setValue("advance/leader_mm", "long")
+        self.assertEqual(strategy.selected_preset(), "35 mm")
+        self.assertEqual(strategy.selected_strategy(), strategy.FIXED)
+        self.assertEqual(strategy.leader_mm(), 70.0)
+
+    def test_film_changes(self):
+        self.assertTrue(strategy.film_changes("35 mm", "120 6×6"))
+        self.assertTrue(strategy.film_changes("120 6×9", "35 mm"))
+        self.assertFalse(strategy.film_changes("120 6×6", "120 6×7"))
+        self.assertFalse(strategy.film_changes("35 mm", "35 mm"))

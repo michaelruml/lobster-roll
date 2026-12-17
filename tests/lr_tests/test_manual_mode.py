@@ -17,13 +17,13 @@ from PySide6.QtWidgets import QMainWindow, QPushButton
 
 import support
 from lobster_roll import prefs
+from lobster_roll.advance.strategy import set_selected_preset
 from lobster_roll.camera.simulated import SimulatedCamera
 from lobster_roll.capture import manual
 from lobster_roll.capture.manual import (
     DISCONNECTED_STATUS,
     DISCONNECTED_TOAST,
     MANUAL_DIR_KEY,
-    PITCH_KEY,
     ManualMode,
     next_stem,
 )
@@ -73,7 +73,8 @@ class Harness(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         store = prefs.settings()
         store.setValue(MANUAL_DIR_KEY, str(self.tmp / "Manual"))
-        store.remove(PITCH_KEY)
+        for key in ("advance/preset", "advance/presets/35/pitch_mm", "advance/presets/120-66/pitch_mm"):
+            store.remove(key)
         self.addCleanup(prefs.settings().remove, MANUAL_DIR_KEY)
 
         self.clock = VirtualClock(autojump=0.05)
@@ -174,7 +175,8 @@ class ManualModeTest(Harness):
         self.assertEqual(self.sim.config["pitch_mm"], 38.0)
         self.assertEqual(self.status_text(), "Advanced the film one frame (38 mm).")
 
-        prefs.settings().setValue(PITCH_KEY, 63.0)                 # a 6x6 pitch chosen in Settings
+        set_selected_preset("120 6×6")                             # 6x6 chosen in Settings › Frame advance
+        self.addCleanup(prefs.settings().remove, "advance/preset")
         before = self.pos()
         self.idle_after(self.btn("advanceFrame").click)
         self.assertAlmostEqual(self.pos() - before, 63.0, delta=STEP_MM)

@@ -18,6 +18,9 @@ strategy can tell where the film ends yet; a Roll scan stops at the frame count 
 
 Presets are editable: the pitch and the frames per strip the user sets for a format are saved through
 `lobster_roll.prefs.settings()` and replace the defaults below until `reset_preset()`.
+
+The Settings page (`settings_panel`) also saves which strategy and format are chosen and the leader
+length; `current_strategy()` builds the chosen strategy from them.
 """
 
 from __future__ import annotations
@@ -31,10 +34,16 @@ from lobster_roll import prefs
 from lobster_roll.advance.strip import strip_length_mm
 
 __all__ = [
+    "DEFAULT_LEADER_MM",
     "DEFAULT_PRESET",
+    "DETECT",
     "DETECTION_PENDING",
+    "FILM_PARTS_CHECK",
+    "FIXED",
     "FRAMES_PER_STRIP_MAX",
     "FRAMES_PER_STRIP_MIN",
+    "LEADER_MAX_MM",
+    "LEADER_MIN_MM",
     "PITCH_MAX_MM",
     "PITCH_MIN_MM",
     "PRESETS",
@@ -45,12 +54,20 @@ __all__ = [
     "FrameDetection",
     "Preset",
     "Verdict",
+    "current_strategy",
+    "film_changes",
     "is_120",
+    "leader_mm",
     "preset_frames_per_strip",
     "preset_pitch_mm",
     "reset_preset",
+    "selected_preset",
+    "selected_strategy",
+    "set_leader_mm",
     "set_preset_frames_per_strip",
     "set_preset_pitch_mm",
+    "set_selected_preset",
+    "set_selected_strategy",
 ]
 
 log = logging.getLogger("lobster_roll.advance")
@@ -59,8 +76,21 @@ PITCH_MIN_MM = 10.0                 # the range the Settings page offers for one
 PITCH_MAX_MM = 120.0
 FRAMES_PER_STRIP_MIN = 1
 FRAMES_PER_STRIP_MAX = 99
+LEADER_MIN_MM = 0.0
+LEADER_MAX_MM = 300.0
+DEFAULT_LEADER_MM = 70.0            # the clear leader that comes with the kit
+
+FIXED = "fixed"                     # the two strategies, as saved
+DETECT = "detect"
 
 DETECTION_PENDING = "Frame detection is coming in a later version."
+#: Asked when the film format changes between 35 mm and 120, and before a Roll scan: 35 mm takes the
+#: O-rings on the inner grooves, the 35 mm Insert and the two entry adapters; 120 the outer grooves.
+FILM_PARTS_CHECK = "Check the O-rings, the film Insert and the 35 mm adapters match the film."
+
+STRATEGY_KEY = "advance/strategy"
+PRESET_KEY = "advance/preset"
+LEADER_KEY = "advance/leader_mm"
 
 STANDARD = "standard"
 TYPICAL = "typical; check your camera"
@@ -161,6 +191,56 @@ def set_preset_frames_per_strip(name: str, frames: int) -> None:
         raise ValueError(f"frames per strip is a whole number {FRAMES_PER_STRIP_MIN}–{FRAMES_PER_STRIP_MAX}, "
                          f"not {frames}")
     prefs.settings().setValue(_key(_preset(name), "frames_per_strip"), int(frames))
+
+
+def film_changes(old: str, new: str) -> bool:
+    """Whether going from format `old` to `new` swaps 35 mm for 120 film or back (other O-ring grooves,
+    Insert and adapters), so the user is asked to check them."""
+    return is_120(old) != is_120(new)
+
+
+def _saved_text(key: str, default: str, allowed) -> str:
+    try:
+        value = prefs.settings().value(key, default)
+    except Exception as e:  # noqa: BLE001 — a broken store must not stop a scan
+        log.warning("could not read %s (%s); using %s", key, e, default)
+        return default
+    value = str(value) if value is not None else default
+    if value not in allowed:
+        log.warning("%s is %r, not one of %s; using %s", key, value, ", ".join(allowed), default)
+        return default
+    return value
+
+
+def selected_preset() -> str:
+    """The film format chosen in Settings (default 35 mm)."""
+    return _saved_text(PRESET_KEY, DEFAULT_PRESET, PRESETS)
+
+
+def set_selected_preset(name: str) -> None:
+    prefs.settings().setValue(PRESET_KEY, _preset(name).name)
+
+
+def selected_strategy() -> str:
+    """`FIXED` (the default) or `DETECT`, as chosen in Settings."""
+    return _saved_text(STRATEGY_KEY, FIXED, (FIXED, DETECT))
+
+
+def set_selected_strategy(kind: str) -> None:
+    if kind not in (FIXED, DETECT):
+        raise ValueError(f"the frame advance is {FIXED!r} or {DETECT!r}, not {kind!r}")
+    prefs.settings().setValue(STRATEGY_KEY, kind)
+
+
+def leader_mm() -> float:
+    """The clear leader spliced to the front of short strips (default 70 mm, the kit's)."""
+    return _saved(LEADER_KEY, DEFAULT_LEADER_MM, LEADER_MIN_MM, LEADER_MAX_MM)
+
+
+def set_leader_mm(mm: float) -> None:
+    if not LEADER_MIN_MM <= mm <= LEADER_MAX_MM:
+        raise ValueError(f"a leader is {LEADER_MIN_MM:g}–{LEADER_MAX_MM:g} mm, not {mm:g} mm")
+    prefs.settings().setValue(LEADER_KEY, float(mm))
 
 
 def reset_preset(name: str) -> None:
@@ -270,3 +350,9 @@ class FrameDetection:
 
     def __repr__(self) -> str:
         return f"FrameDetection(fallback={self.fallback!r})"
+
+
+def current_strategy() -> AdvanceStrategy:
+    """The strategy chosen in Settings, at the chosen format's pitch."""
+    pitch = preset_pitch_mm(selected_preset())
+    return FrameDetection(pitch) if selected_strategy() == DETECT else FixedIncrement(pitch)

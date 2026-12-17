@@ -4335,10 +4335,12 @@ class MainWindow(QMainWindow):
         self.set_tab(2)                            # keep shortcuts off while still on the bindings tab
 
     def set_tab(self, index: int):
-        """0 = Convert, 1 = Exif (same page, other right column), 2 = Keys, 3 = Settings.
+        """0 = Convert, 1 = Exif (same page, other right column), 2 = Keys, 3 = Settings, 4 = Capture.
         Shortcuts are off on the Keys and Settings tabs, so keys can be picked and text typed there."""
         working = index in (0, 1)
-        self.main_stack.setCurrentIndex({2: 1, 3: 2}.get(index, 0))
+        # LOBSTER-ROLL HOOK: capture-tab-switch. Tab 4 (Capture) shows main_stack page 3; DumbConvert's
+        # keys stay off there (`working`) and the Capture page's own keys are on only there (below).
+        self.main_stack.setCurrentIndex({2: 1, 3: 2, 4: 3}.get(index, 0))
         self.right_stack.setCurrentIndex(1 if index == 1 else 0)
         self._update_toolbars()
         self.tab_buttons[index].setChecked(True)
@@ -4352,10 +4354,13 @@ class MainWindow(QMainWindow):
         (self.bindings_page if index == 2 else self.settings_page if index == 3 else self.preview).setFocus()
         if index == 1:
             self.refresh_exif()
+        self.capture_page.set_active(index == 4)     # capture-tab-switch, above
 
     def _update_toolbars(self):
         """Under the photo: the Convert actions, or the EXIF copy / paste actions on the Exif tab."""
         loaded = bool(self.groups) and not self._fullscreen and getattr(self, "view_mode", "strip") == "strip"
+        # LOBSTER-ROLL HOOK: capture-tab-toolbars. No toolbar and no Pro tools behind the Capture page.
+        loaded = loaded and self.main_stack.currentIndex() != 3
         exif = self.right_stack.currentIndex() == 1
         cropping = self.preview.crop_mode
         self.toolbar.setVisible(loaded and not exif and not cropping)
@@ -4971,7 +4976,7 @@ class MainWindow(QMainWindow):
         plate_lay.setContentsMargins(3, 3, 3, 3)
         plate_lay.setSpacing(2)
         self.tab_buttons = []
-        for i, text in enumerate(("Convert", "Exif", "Keys", "")):    # the last one is the gear: Settings
+        for i, text in enumerate(("Convert", "Exif", "Keys", "", "Capture")):    # the 4th one is the gear: Settings
             b = FadeButton(text) if text else GearButton()
             b.setObjectName("tab")
             b.setCheckable(True)
@@ -4987,6 +4992,12 @@ class MainWindow(QMainWindow):
             plate_lay.addWidget(b)
             self.tab_buttons.append(b)
         self.tab_buttons[0].setChecked(True)
+        # LOBSTER-ROLL HOOK: capture-tab. "Capture", last in the tuple above, is tab 4, so 0-3 keep
+        # their meaning; its page is main_stack page 3 and its button comes first in the row.
+        from lobster_roll.capture.page import CapturePage
+        self.capture_page = CapturePage(self)
+        self.main_stack.addWidget(self.capture_page)
+        plate_lay.insertWidget(0, self.tab_buttons[4])
         sep = QFrame()                                # the save icon: part of the bar, after a hairline
         sep.setFixedSize(1, 16)
         sep.setStyleSheet(f"background: {COLORS['edge_lo']};")

@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parent.parent
 # File (relative to the repository) -> the hooks it must carry. Add a hook here when you add one.
 HOOKS = {
     "dumbconvert/__init__.py": ("settings-identity",),
-    "dumbconvert/app.py": ("about",),
+    "dumbconvert/app.py": ("about", "capture-tab", "capture-tab-switch", "capture-tab-toolbars"),
 }
 
 MARKER = re.compile(r"#\s*LOBSTER-ROLL HOOK:\s*([A-Za-z0-9_-]+)")

@@ -68,6 +68,9 @@ both this table and that list.
 |---|---|---|
 | `settings-identity` | `dumbconvert/__init__.py` | `IDENTITY`, the settings' organisation and app name (`Lobster Roll`). Under any name but DumbConvert's, `settings()` skips the legacy copy. |
 | `about` | `dumbconvert/app.py` (Settings › About) | Shows "Lobster Roll 0.0.1, built on DumbConvert …" when the app runs as Lobster Roll. |
+| `capture-tab` | `dumbconvert/app.py` (the tab row) | Adds `"Capture"` as the last name in the tab tuple, so it is tab 4 and tabs 0–3 keep their meaning; builds `lobster_roll.capture.page.CapturePage` as `main_stack` page 3 and moves its button to the front of the row. |
+| `capture-tab-switch` | `dumbconvert/app.py` (`set_tab`) | Maps tab 4 to page 3 (`{2: 1, 3: 2, 4: 3}`) and, at the end of `set_tab`, calls `capture_page.set_active(index == 4)`, so the page's own keys are on only there. DumbConvert's keys stay off on Capture (`working = index in (0, 1)`). |
+| `capture-tab-toolbars` | `dumbconvert/app.py` (`_update_toolbars`) | No toolbar and no Pro tools while the Capture page shows. |
 
 **Seams with no marker.** Upstream names Lobster Roll relies on without editing them. If a merge
 renames or changes one, the tests in `tests/lr_tests/` usually fail; check them by hand anyway.

@@ -122,14 +122,17 @@ class SerialTransport:
     """A pyserial port opened with `serial_for_url`: a device path, `socket://` or `rfc2217://`.
 
     `serial_for_url` is replaceable for tests (`factory`); it is called with `do_not_open=True`.
+    `max_line` is the longest line read (SPEC §1's 512 bytes; the simulator's control port has longer).
     """
 
-    def __init__(self, url: str, baudrate: int = BAUDRATE, factory: Callable[..., Any] | None = None):
+    def __init__(
+        self, url: str, baudrate: int = BAUDRATE, factory: Callable[..., Any] | None = None, max_line: int = MAX_LINE
+    ):
         self.url = url
         self.baudrate = baudrate
         self._factory = factory
         self._port: Any = None
-        self._splitter = LineSplitter()
+        self._splitter = LineSplitter(max_line)
         self._write_lock = threading.Lock()
 
     def __repr__(self) -> str:

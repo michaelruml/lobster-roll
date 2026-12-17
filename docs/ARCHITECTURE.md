@@ -23,7 +23,7 @@ releases can be merged often.
 | `lobster_roll/capture/` | The Capture tab, Manual mode, the Roll scan job, and `handoff.hand_over()`, which gives a finished roll to DumbConvert. | Lobster Roll. |
 | `lobster_roll/advance/` | Frame-advance strategies: how far to move the film to the next frame (fixed pitch, corrected from the camera image, and so on), the per-format presets, the strip and leader rules, the "image did not move" check (`motion_check`), and Settings › Frame advance (`settings_panel`), which saves the chosen strategy, format and leader. Manual mode's Advance One Frame moves by the chosen format's distance. | Lobster Roll. |
 | `lobster_roll/calibration/` | Film mm per step for each nip, the trim between them, backlash, and the wizards that measure them. `calib_block.py` encodes and decodes the `calib` block (`protocol/CALIB.md`); `wizard.py` is the calibration wizard's logic, a state machine without Qt that measures each section on its own and solves the block; `page.py` is its dialog, opened with Calibrate… on the Capture page, which runs the wizard's moves on the Robolobster and saves the block. `check.py` is Check Calibration…'s logic: five frame advances from frame 1, the frame's position read in live view after each (a simple finder for the simulated camera, until frame detection), the drift reported in mm and a jump at the hand-over between the rollers named; `check_page.py` is its dialog. | Lobster Roll. |
-| `lobster_roll/sim/` | `SimRobolobster`: a simulated Robolobster that speaks the same protocol as the firmware, with a hidden film truth and scriptable faults (`inject`). Runs in-process for tests and with `LOBSTER_ROLL_SIMULATE=1` (`SimTransport`, which can be closed and opened again like a cable), or as a TCP server with `python -m lobster_roll.sim --tcp 5555 [--fault …]` (`SimServer`), reached as `socket://localhost:5555`. | Lobster Roll. |
+| `lobster_roll/sim/` | `SimRobolobster`: a simulated Robolobster that speaks the same protocol as the firmware, with a hidden film truth and scriptable faults (`inject`). Runs in-process for tests and with `LOBSTER_ROLL_SIMULATE=1` (`SimTransport`, which can be closed and opened again like a cable), or as a TCP server with `python -m lobster_roll.sim --tcp 5555 [--fault …]` (`SimServer`), reached as `socket://localhost:5555`, with a control port on 5556 (`sim/control.py`: the film truth, load film, faults, restart; [SIMULATOR.md](SIMULATOR.md)). | Lobster Roll. |
 | `protocol/` | The versioned Robolobster protocol: the spec, JSON Schemas and golden message examples. Firmware, client and simulator are all tested against it. | Lobster Roll. |
 | `firmware/` | The ESP-IDF project for the ESP32-S3-Zero. | Lobster Roll. |
 | `vendor/negpy/` | DumbConvert's own fork of NegPy (the conversion engine). Never edited here; updated only by merging DumbConvert. | Upstream (DumbConvert). |
@@ -83,12 +83,14 @@ flowchart LR
   opens with backoff. It never kills `ptpcamerad` on its own: `take_from_macos()` kills it and opens
   in the same call, only with the experimental "Take the camera from macOS" setting
   (`camera/take_from_macos`, off by default). On Linux the module imports and does nothing. The simulated
-  camera (`lobster_roll/camera/simulated.py`, selected by `LOBSTER_ROLL_SIMULATE=1`) stands in for it
+  camera (`lobster_roll/camera/simulated.py`, selected by `LOBSTER_ROLL_SIMULATE=1` or a `socket://` device address) stands in for it
   in tests and on a Mac with no camera attached. It renders a synthetic strip (35 mm with
   perforations, or 120 at the film truth's pitch) at `SimRobolobster.film_offset_mm()`, so frames
   move in live view when the simulated Robolobster moves the film, a jam leaves the picture still and
   an empty gate is blank and bright. Its stills are DNGs the DumbConvert engine opens. The app points
-  it at the simulator with `simulated.BACKEND.attach(client.transport.sim)`.
+  it at the simulator with `simulated.BACKEND.attach(client.transport.sim)`, or at a simulator over TCP
+  through its control port (`sim.control.attach_camera`); with no control port (the firmware in QEMU)
+  it shows a labelled test pattern.
 - **Hand-off to Convert.** A Roll scan writes its frames into one roll folder, named so that
   file-name order is frame order. When the roll is finished, `lobster_roll.capture.handoff.hand_over()`
   passes that folder to `MainWindow.add_rolls([folder])`, the same entry point as dropping a

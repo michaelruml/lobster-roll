@@ -10,6 +10,10 @@ Faults given to the server (`faults`, or `--fault` on the command line) are inje
 client is connected, right after `boot`, so the ones that need a link (`garbage`, `long_line`) reach
 it. A `disconnect` fault closes the current connection; the server then accepts the next one, as a
 cable plugged in again.
+
+With `control=True` it also serves the simulator's control port (`lobster_roll/sim/control.py`) on
+`control_port`, by default the protocol port + 1: JSON lines that read the hidden film truth, load
+film, inject faults and restart the device, for any number of connections at once.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ import time
 from collections.abc import Iterable
 
 from lobster_roll.device.clock import VirtualClock
+from lobster_roll.device.protocol import MAX_LINE
 from lobster_roll.device.transport import LineSplitter, TransportError
 from lobster_roll.sim.robolobster import FAULTS, SimRobolobster
 
@@ -33,16 +38,17 @@ log = logging.getLogger("lobster_roll.sim")
 ACCEPT_POLL_S = 0.2  # how often the accept loop looks whether the server is closing
 POLL_S = 0.1  # the longest one select() in read_line waits
 WRITE_TIMEOUT_S = 2.0  # a client that stops reading cannot hold up the simulator for longer
+PAIR_TRIES = 20  # port=0 with a control port: free ports tried for a pair port, port + 1
 
 
 class SocketTransport:
-    """The device's end of one accepted TCP connection, as a `Transport`."""
+    """The device's end of one accepted TCP connection, as a `Transport`. `max_line` as `LineSplitter`'s."""
 
-    def __init__(self, sock: socket.socket, name: str = "tcp"):
+    def __init__(self, sock: socket.socket, name: str = "tcp", max_line: int = MAX_LINE):
         self.name = name
         self._sock: socket.socket | None = sock
         sock.settimeout(WRITE_TIMEOUT_S)  # reads wait in select(), so this bounds only sendall()
-        self._splitter = LineSplitter()
+        self._splitter = LineSplitter(max_line)
         self._write_lock = threading.Lock()
         self.ended = threading.Event()  # set once the connection is closed or the peer has gone
 
@@ -111,7 +117,11 @@ class SocketTransport:
 
 
 class SimServer:
-    """Serves one `SimRobolobster` on a TCP port. `port=0` picks a free one (see `address`)."""
+    """Serves one `SimRobolobster` on a TCP port. `port=0` picks a free one (see `address`).
+
+    `control` adds the control port at `control_port` (None: `port` + 1; with `port=0` a free pair of
+    ports is picked, so the control port is still the next one up, as the app expects).
+    """
 
     def __init__(
         self,
@@ -119,17 +129,26 @@ class SimServer:
         host: str = "127.0.0.1",
         port: int = 5555,
         faults: Iterable[tuple[str, dict[str, object]]] = (),
+        *,
+        control: bool = False,
+        control_port: int | None = None,
     ):
         self.sim = sim if sim is not None else SimRobolobster()
         self.faults = list(faults)
         _check_faults(self.faults)
-        self._listener = socket.create_server((host, port))
+        self._listener, self._control = _listen(host, port, control, control_port)
         self._listener.settimeout(ACCEPT_POLL_S)
         self.address: tuple[str, int] = self._listener.getsockname()[:2]
+        self.control_address: tuple[str, int] | None = None
+        if self._control is not None:
+            self._control.settimeout(ACCEPT_POLL_S)
+            self.control_address = self._control.getsockname()[:2]
         self.connections = 0  # accepted so far
         self._current: SocketTransport | None = None
         self._closing = threading.Event()
         self._thread: threading.Thread | None = None
+        self._control_thread: threading.Thread | None = None
+        self._control_links: list[SocketTransport] = []
 
     def __repr__(self) -> str:
         return f"SimServer({self.url!r}, connections={self.connections})"
@@ -139,6 +158,14 @@ class SimServer:
         host, port = self.address
         return f"socket://{host}:{port}"
 
+    @property
+    def control_url(self) -> str | None:
+        """Where the control port listens (`socket://host:port`), or None without one."""
+        if self.control_address is None:
+            return None
+        host, port = self.control_address
+        return f"socket://{host}:{port}"
+
     def start(self) -> SimServer:
         """Accept connections on a background thread."""
         self._thread = threading.Thread(target=self.serve_forever, name="sim-server", daemon=True)
@@ -146,7 +173,9 @@ class SimServer:
         return self
 
     def serve_forever(self) -> None:
-        """Accept and serve one connection after another until `close()`."""
+        """Accept and serve one connection after another until `close()` (and the control port, if any,
+        on a background thread)."""
+        self._start_control()
         log.info("serving the simulator on %s", self.url)
         while not self._closing.is_set():
             try:
@@ -168,14 +197,43 @@ class SimServer:
             transport.close()
             log.info("client %s gone", transport.name)
 
+    def _start_control(self) -> None:
+        if self._control is not None and self._control_thread is None:
+            self._control_thread = threading.Thread(target=self._serve_control, name="sim-control", daemon=True)
+            self._control_thread.start()
+
+    def _serve_control(self) -> None:
+        from lobster_roll.sim import control  # it imports parse_fault from here
+
+        assert self._control is not None
+        log.info("control port on %s", self.control_url)
+        while not self._closing.is_set():
+            try:
+                conn, peer = self._control.accept()
+            except TimeoutError:
+                continue
+            except OSError:  # the listener was closed
+                break
+            link = SocketTransport(conn, f"control {peer[0]}:{peer[1]}", max_line=control.CONTROL_MAX_LINE)
+            self._control_links = [t for t in self._control_links if t.is_open] + [link]
+            threading.Thread(
+                target=control.serve_session, args=(self.sim, link, self._closing), name="sim-control-session",
+                daemon=True,
+            ).start()
+
     def close(self) -> None:
         """Stop accepting, drop the current connection and stop the simulator."""
         self._closing.set()
         self._listener.close()
+        if self._control is not None:
+            self._control.close()
+        for link in self._control_links:
+            link.close()
         if self._current is not None:
             self._current.close()
-        if self._thread is not None and self._thread is not threading.current_thread():
-            self._thread.join(2.0)
+        for thread in (self._thread, self._control_thread):
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(2.0)
         self.sim.close()
 
     def __enter__(self) -> SimServer:
@@ -183,6 +241,28 @@ class SimServer:
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+
+def _listen(host: str, port: int, control: bool, control_port: int | None) -> tuple[socket.socket, socket.socket | None]:
+    """The protocol listener and the control listener (None without `control`)."""
+    if not control:
+        return socket.create_server((host, port)), None
+    if control_port is not None:
+        listener = socket.create_server((host, port))
+        try:
+            return listener, socket.create_server((host, control_port))
+        except OSError:
+            listener.close()
+            raise
+    for _ in range(PAIR_TRIES):
+        listener = socket.create_server((host, port))
+        try:
+            return listener, socket.create_server((host, listener.getsockname()[1] + 1))
+        except OSError:
+            listener.close()
+            if port != 0:
+                raise
+    raise OSError(f"no free pair of ports on {host} after {PAIR_TRIES} tries")
 
 
 def _check_faults(faults: list[tuple[str, dict[str, object]]]) -> None:

@@ -33,7 +33,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QObject, Signal
 from PySide6.QtWidgets import QDialog, QFileDialog, QLabel, QPushButton, QWidget
 
-from lobster_roll import DEVICE_NAME, prefs, simulating
+from lobster_roll import DEVICE_NAME, prefs, simulated_camera, simulating
 from lobster_roll.advance.strategy import (
     DEFAULT_PRESET,
     PRESETS,
@@ -343,12 +343,19 @@ class ManualMode(QObject):
 
     @staticmethod
     def _attach_simulated_camera(client: RobolobsterClient) -> None:
-        """With the simulators, the simulated camera looks at the simulated Robolobster's film."""
+        """With the simulators, the simulated camera looks at the simulated Robolobster's film: the
+        in-process one's, or through the control port of one reached at a socket:// address (the
+        firmware in QEMU has none, and the camera shows a test pattern)."""
         sim = getattr(client.transport, "sim", None)
+        url = getattr(client.transport, "url", None)
         if sim is not None and simulating():
             from lobster_roll.camera import simulated
 
             simulated.BACKEND.attach(sim)
+        elif isinstance(url, str) and url.lower().startswith("socket://") and simulated_camera():
+            from lobster_roll.sim import control
+
+            control.attach_camera(url)
 
     def _client_event(self, ev: p.Event) -> None:          # on the client's reader thread
         self._emit(self._event, ev)

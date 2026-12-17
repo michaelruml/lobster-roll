@@ -36,7 +36,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from lobster_roll import SIMULATE_ENV, simulating
+from lobster_roll import SIMULATE_ENV, simulated_camera
 
 __all__ = [
     "APERTURE",
@@ -288,11 +288,12 @@ def get_backend(name: str) -> Backend:
 def list_cameras() -> list[CameraInfo]:
     """Every camera the app can use now, from every backend that loads.
 
-    The simulated camera is listed only with `LOBSTER_ROLL_SIMULATE=1`, and then it is the only one, so
-    a test or a demo never picks up a real body by accident. A backend that cannot load or look is
+    The simulated camera is listed only with `LOBSTER_ROLL_SIMULATE=1` or a `socket://` device address
+    (`lobster_roll.simulated_camera()`), and then it is the only one, so a test or a demo never picks
+    up a real body by accident. A backend that cannot load or look is
     logged and skipped.
     """
-    sim = simulating()
+    sim = simulated_camera()
     found: list[CameraInfo] = []
     for name in backend_names():
         try:
@@ -313,7 +314,7 @@ def open(info: CameraInfo | None = None) -> Camera:
     if info is None:
         cameras = list_cameras()
         if not cameras:
-            if simulating():
+            if simulated_camera():
                 raise CameraUnavailable("The simulated camera is not available.")
             raise CameraUnavailable(
                 "No camera found. Connect it over USB, switch it on and set its USB mode for remote "

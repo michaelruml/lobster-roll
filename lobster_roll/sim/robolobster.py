@@ -30,6 +30,10 @@ built-in calibration of 102.2 steps per mm a 38 mm move reports 38.004.
 `inject(kind, **params)` scripts the faults of FAULTS (Autolobster §2.3); `clear()` removes them. The
 ones that take `at_mm` fire that many mm of commanded travel into the running motion (or the next one
 when none runs); without `at_mm` they fire at once.
+
+`load_film()` puts another strip (or none, `FilmTruth.empty()`) in the device and `power_cycle()`
+restarts it fresh with the same film: what the Simulator window and the control port
+(`lobster_roll/sim/control.py`) do. `steps` counts the half-steps each section's motor was driven.
 """
 
 from __future__ import annotations
@@ -37,11 +41,13 @@ from __future__ import annotations
 import logging
 import math
 import threading
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from lobster_roll import DEVICE_NAME
+from lobster_roll.advance.strip import FEED_IN_MM
 from lobster_roll.calibration.calib_block import CalibBlock, CalibBlockError
 from lobster_roll.device import protocol as p
 from lobster_roll.device.clock import Clock, RealClock, VirtualClock
@@ -127,7 +133,7 @@ class FilmTruth:
     strip_mm: float = 228.0  # 6 frames of 35 mm (standard)
     pitch_mm: float = 38.0
     leader_mm: float = 0.0  # the kit's leader is 70 mm (documented)
-    leading_edge_mm: float = SECTION_X[0] + 5.0  # fed 5 mm into the first section
+    leading_edge_mm: float = SECTION_X[0] + FEED_IN_MM  # fed 5 mm into the first section
     # True film mm per step of each section: the built-in calibration off by the roller-diameter
     # uncertainty, +2 % and -2 % by default.
     mm_per_step: tuple[float, float] = (DEFAULT_MM_PER_STEP * 1.02, DEFAULT_MM_PER_STEP * 0.98)
@@ -138,6 +144,8 @@ class FilmTruth:
     lost_steps: list[float] = field(default_factory=lambda: [0.0, 0.0])  # steps each motor will still lose (stall)
     section_x: tuple[float, float] = SECTION_X
     segments: list[TruthSegment] = field(default_factory=list)
+    format: str | None = None  # the film format's name (`strategy.PRESETS`) when it was loaded by name
+    uncut: bool = False  # a whole roll, not a cut strip
 
     def __post_init__(self) -> None:
         if self.follows not in ("upstream", "downstream"):
@@ -145,6 +153,32 @@ class FilmTruth:
         # Where each motor sits inside its gearbox play: backlash_mm when loaded forward, 0 when loaded
         # in reverse. The film was fed forward, so both start loaded forward.
         self._play = list(self.backlash_mm)
+
+    @classmethod
+    def empty(cls, like: FilmTruth | None = None) -> FilmTruth:
+        """No film in the device: a strip of no length, which no section holds and which never moves.
+
+        `like` keeps another film truth's rollers (their true mm per step, backlash and slip).
+        """
+        base = like if like is not None else cls()
+        return base.reloaded(strip_mm=0.0, pitch_mm=base.pitch_mm)
+
+    def reloaded(
+        self, *, strip_mm: float, pitch_mm: float, leader_mm: float = 0.0, format: str | None = None,
+        uncut: bool = False,
+    ) -> FilmTruth:
+        """Another strip fed in at the loading point, on these rollers: the true mm per step, backlash,
+        slip and lost steps carry over (they belong to the device), a jam does not (it was the film's)."""
+        return replace(
+            self, strip_mm=strip_mm, pitch_mm=pitch_mm, leader_mm=leader_mm, format=format, uncut=uncut,
+            leading_edge_mm=self.section_x[0] + FEED_IN_MM, jammed=False, lost_steps=list(self.lost_steps),
+            segments=[],
+        )
+
+    @property
+    def has_film(self) -> bool:
+        """False for `empty()`: no film in the device."""
+        return self.length_mm > 0
 
     @property
     def length_mm(self) -> float:
@@ -377,12 +411,25 @@ class SimRobolobster:
         self.fw = fw
         self.hw = hw
 
+        self._lock = threading.RLock()
+        self._fresh()
+
+        self.outbox: list[p.Message] = []  # what the device sent while no transport is attached
+        self._sink: Callable[[bytes], None] | None = None
+        self._link: Transport | None = None
+        self._booted = False
+        self._closing = threading.Event()
+        self._wake = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._ticker: threading.Thread | None = None
+
+    def _fresh(self) -> None:
+        """The state of a device just switched on: default settings, no calibration, no faults."""
         self.config: dict[str, p.ConfigValue] = dict(DEFAULT_SETTINGS)
         self._calib = CalibBlock.estimate()
         self.config["calib"] = self._calib.encode()
         self.calibrated = False
 
-        self._lock = threading.RLock()
         self._boot_at = self.clock.now()
         self.state = p.State.IDLE
         self.fault: p.ErrorCode | None = None
@@ -391,10 +438,7 @@ class SimRobolobster:
         self._loaded = [1, 1]  # the direction the device last drove each section (it assumes the film was fed forward)
         self._motion: _Motion | None = None
         self._last_rx = self._boot_at
-
-        self.outbox: list[p.Message] = []  # what the device sent while no transport is attached
-        self._sink: Callable[[bytes], None] | None = None
-        self._link: Transport | None = None
+        self.steps = [0.0, 0.0]  # half-steps each section's motor has been driven, signed (forward +)
 
         # Injected faults (inject / clear)
         self._armed: list[_Armed] = []
@@ -402,11 +446,6 @@ class SimRobolobster:
         self._busy_left: int | None = 0  # busy: motion commands still to refuse (None: all)
         self._delay_s = 0.0  # slow: every line out waits this long
         self._delayed: list[tuple[float, bytes]] = []  # (send at, line), in order
-        self._booted = False
-        self._closing = threading.Event()
-        self._wake = threading.Event()
-        self._threads: list[threading.Thread] = []
-        self._ticker: threading.Thread | None = None
 
     def __repr__(self) -> str:
         return f"SimRobolobster(state={self.state}, pos_mm={self.pos_mm}, film={self.film.holders()})"
@@ -445,6 +484,42 @@ class SimRobolobster:
         with self._lock:
             self._tick()
             return self.film.film_offset_mm()
+
+    @contextmanager
+    def synced(self) -> Iterator[SimRobolobster]:
+        """Hold the simulator still, with the film truth brought up to the clock, to read several
+        things from one moment (the control port's `truth`)."""
+        with self._lock:
+            self._tick()
+            yield self
+
+    # --- Film and power (the Simulator window, the control port) ---------------------------------
+
+    def load_film(self, film: FilmTruth) -> None:
+        """Take the film out and put `film` in (`FilmTruth.empty()`: none). A running motion goes on
+        turning the rollers, now on the new film."""
+        with self._lock:
+            self._tick()
+            self.film = film
+            log.info("film loaded: %s", (film.format or f"{film.pitch_mm:g} mm pitch") if film.has_film else "none")
+        self._wake.set()
+
+    def power_cycle(self) -> None:
+        """Switch the device off and on: a fresh device (default settings, no calibration, position 0,
+        faults cleared) with the same film fed in again at the loading point. It sends `boot` "por" on
+        the link it has; the rollers' hidden truth (true mm per step, backlash) stays, slip and lost
+        steps go."""
+        with self._lock:
+            self._tick()
+            f = self.film
+            film = f.reloaded(strip_mm=f.strip_mm, pitch_mm=f.pitch_mm, leader_mm=f.leader_mm, format=f.format,
+                              uncut=f.uncut)
+            film.slip_rate, film.lost_steps = 0.0, [0.0, 0.0]
+            self.film = film
+            self._fresh()
+            log.info("power cycled")
+            self._emit(p.BootEvent(reason="por"))
+        self._wake.set()
 
     # --- Running on a transport -----------------------------------------------------------------
 
@@ -1085,6 +1160,8 @@ class SimRobolobster:
                 travel[1 - down] = nu - u
                 travel[down] = leg.downstream_mm(nu) - leg.downstream_mm(u)
             steps = (leg.direction * travel[0] / mps_a, leg.direction * travel[1] * self._calib.trim / mps_b)
+            self.steps[0] += steps[0]
+            self.steps[1] += steps[1]
             self.film.drive(steps, leg.direction)
             u = nu
 

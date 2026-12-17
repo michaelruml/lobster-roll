@@ -82,7 +82,8 @@ tools/run_qemu.sh --stop
 ```
 
 On macOS QEMU's timers run slow and every move ends in the firmware's `TIMEOUT` fault, so use a
-Linux host for anything that moves.
+Linux host for anything that moves. The firmware has no film model, so the simulated camera shows a
+labelled test pattern instead of film ([SIMULATOR.md](SIMULATOR.md)).
 
 ## Other simulated targets
 
@@ -93,7 +94,10 @@ The same client reaches a simulator over TCP, as it reaches the firmware in QEMU
 ```
 
 then start the app with `--device socket://localhost:5555`, or in code
-`open_device(device="socket://localhost:5555")`. The protocol conformance suite
+`open_device(device="socket://localhost:5555")`. A `socket://` address selects the simulated camera
+(`lobster_roll.simulated_camera()`), which follows the simulator's film through its control port on
+the next port up (5556): JSON lines that read the film truth, load film, inject faults and restart
+the device, described in [SIMULATOR.md](SIMULATOR.md#control-port). The protocol conformance suite
 runs against any of them through `ROBOLOBSTER_URL` (see [protocol/README.md](../protocol/README.md)):
 
 ```sh

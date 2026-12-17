@@ -11,9 +11,12 @@ with no hardware.
     jpeg = camera.live_view_frame()                  # or start_live_view(on_frame)
     raw = camera.capture(roll_dir, "frame-01")       # frame-01.DNG
 
-`LOBSTER_ROLL_SIMULATE=1` selects it: `camera.list_cameras()` then lists only this camera, and
-`camera.open()` opens it. The app gives the backend its film source with `BACKEND.attach(sim)` (the
-simulator is `client.transport.sim` from `open_device()`); until then the gate is empty.
+`LOBSTER_ROLL_SIMULATE=1`, or a `socket://` device address (`lobster_roll.simulated_camera()`),
+selects it: `camera.list_cameras()` then lists only this camera, and `camera.open()` opens it. The app
+gives the backend its film source with `BACKEND.attach(sim)` (the in-process simulator is
+`client.transport.sim` from `open_device()`), or through the control port of a simulator reached over
+TCP (`lobster_roll.sim.control.attach_camera`); until then the gate is empty. A device with no film
+model (the firmware in QEMU) gets `BACKEND.show_test_pattern()`: bars and a label saying so.
 
 What it shows
 -------------
@@ -52,7 +55,7 @@ import numpy as np
 import tifffile
 from negpy_capture.simulated import gphoto as sim_gphoto
 from negpy_capture.simulated.images import BASE_DENSITY
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from lobster_roll.camera import macos_claim
 from lobster_roll.camera.base import (
@@ -79,18 +82,21 @@ __all__ = [
     "FORMAT_35",
     "FORMATS",
     "MODEL",
+    "NO_FILM_MODEL",
     "FilmFormat",
     "FilmStrip",
     "Shot",
     "SimulatedBackend",
     "SimulatedCamera",
     "format_for_pitch",
+    "test_pattern",
 ]
 
 log = logging.getLogger("lobster_roll.camera.simulated")
 
 MODEL = "Simulated camera"
 DRIVER = "Lobster Roll simulator"
+NO_FILM_MODEL = "Test pattern: this device has no film model (QEMU)."
 
 # --- Film ------------------------------------------------------------------------------------------
 
@@ -164,8 +170,11 @@ class FilmStrip:
 
     @classmethod
     def from_truth(cls, truth: Any, seed: int = 0) -> FilmStrip:
-        """The strip a `FilmTruth` describes (its pitch picks the format)."""
-        return cls(format_for_pitch(truth.pitch_mm), truth.strip_mm, truth.leader_mm, seed)
+        """The strip a `FilmTruth` (or the control port's `truth` film) describes: its format by name when
+        it has one, otherwise the one its pitch picks."""
+        named = next((f for f in FORMATS if f.name == getattr(truth, "format", None)), None)
+        fmt = format_for_pitch(truth.pitch_mm) if named is None else named.with_pitch(truth.pitch_mm)
+        return cls(fmt, truth.strip_mm, truth.leader_mm, seed)
 
 
 def default_view_mm(fmt: FilmFormat) -> tuple[float, float]:
@@ -240,6 +249,32 @@ def render(strip: FilmStrip | None, offset_mm: float | None, view_mm: tuple[floa
         hole_rows = (from_edge >= PERF_EDGE_MM) & (from_edge <= PERF_EDGE_MM + PERF_SIZE_MM[1])
         out[np.ix_(hole_rows, hole_cols)] = LIGHT
     return out
+
+
+_BARS = ((0.75, 0.75, 0.75), (0.75, 0.75, 0.0), (0.0, 0.75, 0.75), (0.0, 0.75, 0.0),
+         (0.75, 0.0, 0.75), (0.75, 0.0, 0.0), (0.0, 0.0, 0.75), (0.05, 0.05, 0.05))
+
+
+def test_pattern(size: tuple[int, int], label: str) -> np.ndarray:
+    """What the camera shows when the device has no film model: colour bars over a grey ramp, with
+    `label` written across the top. Transmittance (h, w, 3) float32 like `render`, `size` = (h, w)."""
+    h, w = size
+    out = np.empty((h, w, 3), np.float32)
+    split = h * 2 // 3
+    cols = np.minimum((np.arange(w) * len(_BARS)) // max(1, w), len(_BARS) - 1)
+    out[:split] = np.asarray(_BARS, np.float32)[cols][None, :, :]
+    out[split:] = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :, None]
+    img = Image.fromarray((out * 255 + 0.5).astype(np.uint8))
+    draw = ImageDraw.Draw(img)
+    size_px = max(8, h // 16)
+    font = ImageFont.load_default(size=size_px)
+    while size_px > 8 and draw.textlength(label, font=font) > 0.92 * w:
+        size_px -= 1
+        font = ImageFont.load_default(size=size_px)
+    band = round(size_px * 1.8)
+    draw.rectangle((0, 0, w, band), fill=(0, 0, 0))
+    draw.text((w / 2, band / 2), label, fill=(255, 255, 255), font=font, anchor="mm")
+    return np.asarray(img, np.float32) / 255.0
 
 
 # --- Controls --------------------------------------------------------------------------------------
@@ -329,7 +364,8 @@ class SimulatedCamera:
     `FilmTruth`'s), and it is read from that film truth at every frame, so a new strip loaded there
     shows up. `view_mm` is the camera's view (along, across); `unavailable` lists controls the body
     reports as unavailable (an aperture on a manual lens, say); `raw=False` makes it shoot JPEG, so
-    `capture` raises NotRaw; `live_view=False` is a body without live view.
+    `capture` raises NotRaw; `live_view=False` is a body without live view. `test_pattern`, a label,
+    shows `test_pattern()` instead of any film (a device with no film model).
     """
 
     def __init__(
@@ -343,7 +379,9 @@ class SimulatedCamera:
         unavailable: Iterable[str] = (),
         raw: bool = True,
         live_view: bool = True,
+        test_pattern: str | None = None,
     ) -> None:
+        self.test_pattern = test_pattern
         self._offset = film_offset_mm
         if film is None and film_offset_mm is not None:
             film = _strip_from_owner(film_offset_mm) or FilmStrip()
@@ -396,7 +434,15 @@ class SimulatedCamera:
         return default_view_mm(strip.format if strip is not None else FORMAT_35)
 
     def film_offset_mm(self) -> float | None:
-        return None if self._offset is None else self._offset()
+        return None if self._offset is None or self.test_pattern is not None else self._offset()
+
+    def _transmittance(self, size: tuple[int, int]) -> tuple[np.ndarray, float | None]:
+        """What the sensor sees at `size` (h, w), and the film offset it was rendered at."""
+        if self.test_pattern is not None:
+            return test_pattern(size, self.test_pattern), None
+        with self._lock:
+            strip, offset, view = self.strip, self.film_offset_mm(), self.view_mm
+        return render(strip, offset, view, size), offset
 
     def px_per_mm(self, width: int | None = None) -> float:
         """Pixels per mm along the film in a live-view frame (or in an image `width` px wide)."""
@@ -421,8 +467,7 @@ class SimulatedCamera:
         """One live-view frame, rendered now, as JPEG bytes (what `start_live_view` sends)."""
         with self._lock:
             values = dict(self._values)
-            strip, offset, view = self.strip, self.film_offset_mm(), self.view_mm
-        t = render(strip, offset, view, self._live_size())
+        t, _ = self._transmittance(self._live_size())
         display = np.clip(t * 0.95 * _wb_gains(values), 0.0, 1.0) ** (1 / 2.2)
         out = io.BytesIO()
         Image.fromarray((display * 255 + 0.5).astype(np.uint8)).save(out, "JPEG", quality=92)
@@ -512,8 +557,8 @@ class SimulatedCamera:
             )
         with self._lock:
             values = dict(self._values)
-            strip, offset, view = self.strip, self.film_offset_mm(), self.view_mm
-        data = _still_dng(render(strip, offset, view, _still_quad(view)), _exposure(values), len(self.shots))
+        t, offset = self._transmittance(_still_quad(self.view_mm))
+        data = _still_dng(t, _exposure(values), len(self.shots))
         path = Path(out_dir) / f"{stem}.DNG"
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -562,7 +607,7 @@ class SimulatedBackend:
     """The simulated camera as a backend: one camera, listed only with `LOBSTER_ROLL_SIMULATE=1`.
 
     `attach(source)` sets what every camera it opens looks at: a `SimRobolobster`, a `FilmTruth` or a
-    `film_offset_mm` callable. `claimed_by` (process names, as `ps` shows them) makes `open` fail the
+    `film_offset_mm` callable; `show_test_pattern(label)` makes it show a labelled test pattern instead. `claimed_by` (process names, as `ps` shows them) makes `open` fail the
     way a camera held by macOS does, with a message naming the app. `camera_options` are passed to
     every `SimulatedCamera` it opens (`raw=False`, `unavailable=(...)`, ...).
     """
@@ -575,9 +620,15 @@ class SimulatedBackend:
         self.camera_options: dict[str, Any] = {}
         self._offset: OffsetSource | None = None
         self._film: StripSource = None
+        self._pattern: str | None = None
+
+    def show_test_pattern(self, label: str = NO_FILM_MODEL) -> None:
+        """Show `test_pattern()` with `label` from now on, as for a device with no film model."""
+        self._offset, self._film, self._pattern = None, None, label
 
     def attach(self, source: Any, film: StripSource = None) -> None:
         """Look at `source`'s film from now on (None: an empty gate)."""
+        self._pattern = None
         if source is None:
             self._offset, self._film = None, None
         elif callable(source):
@@ -594,7 +645,8 @@ class SimulatedBackend:
     def open(self, info: CameraInfo) -> SimulatedCamera:
         if self.claimed_by is not None:
             raise macos_claim.claimed_error(self.claimed_by)
-        return SimulatedCamera(self._offset, film=self._film, info=info, **self.camera_options)
+        return SimulatedCamera(self._offset, film=self._film, info=info, test_pattern=self._pattern,
+                               **self.camera_options)
 
 
 BACKEND = SimulatedBackend()

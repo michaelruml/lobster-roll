@@ -1,7 +1,8 @@
 # Lobster Roll's own CI: lint, type checks for lobster_roll/ and tests/lr_tests/, and the whole test
 # suite (DumbConvert's and Lobster Roll's) on macOS and Linux, plus NegPy's own tests. Upstream's
 # workflow files stay as DumbConvert ships them and are disabled on this fork (docs/UPSTREAM.md).
-# Later phases add the protocol check and the firmware, firmware-qemu and Linux-portability jobs here.
+# The protocol check runs next to the hook check; later phases add the firmware, firmware-qemu and
+# Linux-portability jobs here.
 name: Lobster Roll
 
 on:
@@ -60,6 +61,11 @@ jobs:
       # Every `# LOBSTER-ROLL HOOK: <name>` in DumbConvert's files is still there (docs/UPSTREAM.md).
       - name: Hooks
         run: python tools/check_hooks.py
+
+      # The protocol's spec, schemas, examples and codec never name the hardware outside an
+      # ```internal note (protocol/SPEC.md §0).
+      - name: Protocol is film-level
+        run: python tools/check_protocol_film_level.py
 
       # pyrightconfig.json names the local .venv, which does not exist here: point pyright at
       # the interpreter the packages were installed into instead.

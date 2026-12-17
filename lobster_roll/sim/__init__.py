@@ -2,5 +2,6 @@
 
 from lobster_roll.sim.robolobster import FilmTruth, SimRobolobster
 from lobster_roll.sim.server import SimServer
+from lobster_roll.sim.transport import SimTransport
 
-__all__ = ["FilmTruth", "SimRobolobster", "SimServer"]
+__all__ = ["FilmTruth", "SimRobolobster", "SimServer", "SimTransport"]

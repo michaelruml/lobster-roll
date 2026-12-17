@@ -18,19 +18,19 @@ releases can be merged often.
 | `lobster_roll/` | The Lobster Roll package. Everything new goes here. | Lobster Roll. |
 | `lobster_roll/__main__.py` | The launcher, `python -m lobster_roll`. Gives the app its own name (so its data, session, recovery file and log live in a `Lobster Roll` folder), installs the hooks, then starts DumbConvert's `main()`. | Lobster Roll. |
 | `lobster_roll/prefs.py` | `settings()`: the only way `lobster_roll` code reads or writes preferences. Tests swap it for an isolated store. | Lobster Roll. |
-| `lobster_roll/device/` | The link to Robolobster: the transport (pyserial), `RobolobsterClient` (the only code that knows the protocol) and the `Clock` it waits on (`RealClock`, or `VirtualClock` in tests). | Lobster Roll. |
+| `lobster_roll/device/` | The link to Robolobster: the transport (pyserial), `RobolobsterClient` (the only code that knows the protocol) and the `Clock` it waits on (`RealClock`, or `VirtualClock` in tests). `open_device()` is how the app gets its client: the in-process simulator with `LOBSTER_ROLL_SIMULATE=1`, else the first Robolobster on USB ([DEVELOPMENT.md](DEVELOPMENT.md)). | Lobster Roll. |
 | `lobster_roll/camera/` | The camera interface and its backends: libgphoto2 (through `vendor/negpy-capture`) and a simulated camera. macOS-only code goes in `lobster_roll/camera/macos*`. | Lobster Roll. |
 | `lobster_roll/capture/` | The Capture tab, Manual mode, the Roll scan job, and `handoff.hand_over()`, which gives a finished roll to DumbConvert. | Lobster Roll. |
 | `lobster_roll/advance/` | Frame-advance strategies: how far to move the film to the next frame (fixed pitch, corrected from the camera image, and so on). | Lobster Roll. |
 | `lobster_roll/calibration/` | Film mm per step for each nip, the trim between them, backlash, and the wizards that measure them. | Lobster Roll. |
-| `lobster_roll/sim/` | `SimRobolobster`: a simulated Robolobster that speaks the same protocol as the firmware, with a hidden film truth and scriptable faults (`inject`). Runs in-process for tests, or as a TCP server with `python -m lobster_roll.sim --tcp 5555 [--fault …]` (`SimServer`), reached as `socket://localhost:5555`. | Lobster Roll. |
+| `lobster_roll/sim/` | `SimRobolobster`: a simulated Robolobster that speaks the same protocol as the firmware, with a hidden film truth and scriptable faults (`inject`). Runs in-process for tests and with `LOBSTER_ROLL_SIMULATE=1` (`SimTransport`, which can be closed and opened again like a cable), or as a TCP server with `python -m lobster_roll.sim --tcp 5555 [--fault …]` (`SimServer`), reached as `socket://localhost:5555`. | Lobster Roll. |
 | `protocol/` | The versioned Robolobster protocol: the spec, JSON Schemas and golden message examples. Firmware, client and simulator are all tested against it. | Lobster Roll. |
 | `firmware/` | The ESP-IDF project for the ESP32-S3-Zero. | Lobster Roll. |
 | `vendor/negpy/` | DumbConvert's own fork of NegPy (the conversion engine). Never edited here; updated only by merging DumbConvert. | Upstream (DumbConvert). |
 | `vendor/negpy-capture/` | NegPy 0.71.1's Qt-free capture layer (libgphoto2 camera and the simulated camera), pinned, as the package `negpy_capture`. `VENDORED.md` lists the source, the files and every local change. | Lobster Roll, from a single NegPy tag. |
 | `tests/` | DumbConvert's tests, unchanged. | Upstream. |
 | `tests/lr_tests/`, `tests/conformance/` | Lobster Roll's tests, and the protocol conformance tests. Never named after an app package: `unittest discover -s tests` puts `tests/` first on `sys.path`, so a `tests/lobster_roll/` folder would hide the real package. | Lobster Roll. |
-| `docs/` | `ARCHITECTURE.md` (this file), `UPSTREAM.md` (the merge procedure), `CI-LOCAL.md` (CI runs made on this Mac), and DumbConvert's own docs. | Both. |
+| `docs/` | `ARCHITECTURE.md` (this file), `DEVELOPMENT.md` (working without hardware: `LOBSTER_ROLL_SIMULATE=1`, `open_device()`), `UPSTREAM.md` (the merge procedure), `CI-LOCAL.md` (CI runs made on this Mac), and DumbConvert's own docs. | Both. |
 | `.github/workflows/lobster-roll.yml` | Lobster Roll's CI. Upstream's workflow files are left untouched and disabled on the fork. | Lobster Roll. |
 
 All of it is GPLv3. `LICENSE`, `vendor/negpy/LICENSE` and `vendor/negpy/NOTICE.md` are kept as they are.

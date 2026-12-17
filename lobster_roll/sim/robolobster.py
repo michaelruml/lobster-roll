@@ -526,9 +526,10 @@ class SimRobolobster:
 
     def _hung_up(self, transport: Transport, dtr: bool) -> None:
         with self._lock:
-            if self._sink == transport.write_line:
-                self._sink = None
-                self._link = None
+            if self._link is not None and self._link is not transport:
+                return  # an old link, already replaced by a new `serve`: the device is in use again
+            self._sink = None
+            self._link = None
             if dtr and self._motion is not None:
                 self._tick()
                 self._halt(self.clock.now(), "disconnect", p.State.IDLE)

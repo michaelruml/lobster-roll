@@ -19,6 +19,8 @@
   `vendor/negpy-capture/VENDORED.md`), then double-click
   `run-lobster-roll.command` (or `.venv/bin/python -m lobster_roll`). Lobster Roll keeps its settings,
   session, recovery file and log in its own `Lobster Roll` folder, apart from an installed DumbConvert.
+- **Without hardware:** `LOBSTER_ROLL_SIMULATE=1 .venv/bin/python -m lobster_roll` runs the app on the
+  simulated Robolobster; see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 - **Checks:** with `requirements-dev.txt` installed, `.venv/bin/ruff check .` lints everything outside
   `vendor/`, and `.venv/bin/pyright` type-checks Lobster Roll's own code (`lobster_roll/` and
   `tests/lr_tests/`, see `pyrightconfig.json`).

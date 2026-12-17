@@ -1,0 +1,16 @@
+{"id":1,"cmd":"hello","proto":"1.0","client":"Lobster Roll 0.1.0"}
+{"id":1,"ok":true,"device":"Robolobster","fw":"0.1.0","proto":"1.0","hw":"AIO-A","serial":"F412FA6B1C30","caps":["status","move","raw","advance","stop","estop","reset","tension","zero","config","ping"],"calibrated":false,"limits":{"max_move_mm":250,"max_speed_mm_s":9,"max_tension_mm":2,"pitch_mm":[10,120]}}
+{"id":2,"cmd":"config.get","key":"pitch_mm"}
+{"id":2,"ok":true,"key":"pitch_mm","value":null}
+{"id":3,"cmd":"config.get","key":"cruise_mm_s"}
+{"id":3,"ok":true,"key":"cruise_mm_s","value":6.0}
+{"id":4,"cmd":"config.get","key":"accel_mm_s2"}
+{"id":4,"ok":true,"key":"accel_mm_s2","value":20.0}
+{"id":5,"cmd":"config.get","key":"backlash_mm"}
+{"id":5,"ok":true,"key":"backlash_mm","value":0.5}
+{"id":6,"cmd":"config.get","key":"pretension_mm"}
+{"id":6,"ok":true,"key":"pretension_mm","value":0.1}
+{"id":7,"cmd":"config.get","key":"lead_pct"}
+{"id":7,"ok":true,"key":"lead_pct","value":0.3}
+{"id":8,"cmd":"config.get","key":"calib"}
+{"id":8,"ok":true,"key":"calib","value":"1:est:0b0e9d47"}

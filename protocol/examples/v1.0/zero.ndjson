@@ -1,0 +1,14 @@
+{"ev":"boot","reason":"por"}
+{"id":1,"cmd":"hello","proto":"1.0","client":"Lobster Roll 0.1.0"}
+{"id":1,"ok":true,"device":"Robolobster","fw":"0.1.0","proto":"1.0","hw":"AIO-A","serial":"F412FA6B1C30","caps":["status","move","raw","advance","stop","estop","reset","tension","zero","config","ping"],"calibrated":false,"limits":{"max_move_mm":250,"max_speed_mm_s":9,"max_tension_mm":2,"pitch_mm":[10,120]}}
+{"id":2,"cmd":"status"}
+{"id":2,"ok":true,"state":"IDLE","pos_mm":0.0,"zeroed":false,"drive":"off","fault":null,"calibrated":false,"uptime_ms":530}
+{"id":3,"cmd":"move","mm":10.0}
+{"id":3,"ok":true,"state":"MOVING","eta_ms":1967,"moved_mm":10.0}
+{"id":4,"cmd":"zero"}
+{"id":4,"ok":false,"err":"BUSY","msg":"a move is running"}
+{"ev":"done","ref":3,"moved_mm":10.0,"pos_mm":10.0}
+{"id":5,"cmd":"zero"}
+{"id":5,"ok":true,"pos_mm":0.0}
+{"id":6,"cmd":"status"}
+{"id":6,"ok":true,"state":"IDLE","pos_mm":0.0,"zeroed":true,"drive":"off","fault":null,"calibrated":false,"uptime_ms":3120}

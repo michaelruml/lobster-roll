@@ -1,0 +1,21 @@
+{"id":1,"cmd":"hello","proto":"1.0","client":"Lobster Roll 0.1.0"}
+{"id":1,"ok":true,"device":"Robolobster","fw":"0.1.0","proto":"1.0","hw":"AIO-A","serial":"F412FA6B1C30","caps":["status","move","raw","advance","stop","estop","reset","tension","zero","config","ping"],"calibrated":false,"limits":{"max_move_mm":250,"max_speed_mm_s":9,"max_tension_mm":2,"pitch_mm":[10,120]}}
+{"id":2,"cmd":"zero"}
+{"id":2,"ok":true,"pos_mm":0.0}
+{"id":3,"cmd":"move","mm":38.0}
+{"id":3,"ok":true,"state":"MOVING","eta_ms":6633,"moved_mm":38.0}
+{"id":4,"cmd":"estop"}
+{"id":4,"ok":true,"state":"ESTOP"}
+{"ev":"estop","pos_mm":21.35}
+{"ev":"stopped","ref":3,"moved_mm":21.35,"pos_mm":21.35,"reason":"estop"}
+{"id":5,"cmd":"move","mm":1.0}
+{"id":5,"ok":false,"err":"ESTOP","msg":"e-stop is latched; send reset"}
+{"id":6,"cmd":"zero"}
+{"id":6,"ok":false,"err":"ESTOP","msg":"e-stop is latched; send reset"}
+{"id":7,"cmd":"status"}
+{"id":7,"ok":true,"state":"ESTOP","pos_mm":21.35,"zeroed":true,"drive":"off","fault":null,"calibrated":false,"uptime_ms":15022}
+{"id":8,"cmd":"estop"}
+{"id":8,"ok":true,"state":"ESTOP"}
+{"ev":"estop","pos_mm":21.35}
+{"id":9,"cmd":"reset"}
+{"id":9,"ok":true,"state":"IDLE","pos_mm":0.0}

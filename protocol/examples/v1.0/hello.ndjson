@@ -1,0 +1,7 @@
+{"ev":"boot","reason":"por"}
+{"id":1,"cmd":"hello","proto":"1.0","client":"Lobster Roll 0.1.0"}
+{"id":1,"ok":true,"device":"Robolobster","fw":"0.1.0","proto":"1.0","hw":"AIO-A","serial":"F412FA6B1C30","caps":["status","move","raw","advance","stop","estop","reset","tension","zero","config","ping"],"calibrated":false,"limits":{"max_move_mm":250,"max_speed_mm_s":9,"max_tension_mm":2,"pitch_mm":[10,120]}}
+{"id":2,"cmd":"hello","proto":"2.0","client":"Lobster Roll 9.0.0"}
+{"id":2,"ok":false,"err":"PROTO_VERSION","msg":"device speaks 1.0","proto":"1.0"}
+{"id":3,"cmd":"hello","proto":"1.2","client":"Lobster Roll 0.4.0"}
+{"id":3,"ok":true,"device":"Robolobster","fw":"0.1.0","proto":"1.0","hw":"AIO-A","serial":"F412FA6B1C30","caps":["status","move","raw","advance","stop","estop","reset","tension","zero","config","ping"],"calibrated":false,"limits":{"max_move_mm":250,"max_speed_mm_s":9,"max_tension_mm":2,"pitch_mm":[10,120]}}

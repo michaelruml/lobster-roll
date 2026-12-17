@@ -1,0 +1,27 @@
+{"id":1,"cmd":"hello","proto":"1.0","client":"Lobster Roll 0.1.0"}
+{"id":1,"ok":true,"device":"Robolobster","fw":"0.1.0","proto":"1.0","hw":"AIO-A","serial":"F412FA6B1C30","caps":["status","move","raw","advance","stop","estop","reset","tension","zero","config","ping"],"calibrated":false,"limits":{"max_move_mm":250,"max_speed_mm_s":9,"max_tension_mm":2,"pitch_mm":[10,120]}}
+{"id":2,"cmd":"config.set","key":"pitch_mm","value":38.0}
+{"id":2,"ok":true,"key":"pitch_mm","value":38.0}
+{"id":3,"cmd":"config.set","key":"pitch_mm","value":130.0}
+{"id":3,"ok":false,"err":"BAD_ARG","msg":"pitch_mm 130 is outside limits.pitch_mm [10, 120]"}
+{"id":4,"cmd":"config.set","key":"cruise_mm_s","value":5.0}
+{"id":4,"ok":true,"key":"cruise_mm_s","value":5.0}
+{"id":5,"cmd":"config.set","key":"accel_mm_s2","value":15.0}
+{"id":5,"ok":true,"key":"accel_mm_s2","value":15.0}
+{"id":6,"cmd":"config.set","key":"backlash_mm","value":0.62}
+{"id":6,"ok":true,"key":"backlash_mm","value":0.62}
+{"id":7,"cmd":"config.set","key":"pretension_mm","value":0.2}
+{"id":7,"ok":true,"key":"pretension_mm","value":0.2}
+{"id":8,"cmd":"config.set","key":"lead_pct","value":0.4}
+{"id":8,"ok":true,"key":"lead_pct","value":0.4}
+{"id":9,"cmd":"move","mm":10.0}
+{"id":9,"ok":true,"state":"MOVING","eta_ms":2333,"moved_mm":10.0}
+{"id":10,"cmd":"config.set","key":"cruise_mm_s","value":6.0}
+{"id":10,"ok":false,"err":"BUSY","msg":"a move is running"}
+{"ev":"done","ref":9,"moved_mm":10.0,"pos_mm":10.0}
+{"id":11,"cmd":"config.set","key":"calib","value":"1:cal:3f9a0c11e2"}
+{"id":11,"ok":true,"key":"calib","value":"1:cal:3f9a0c11e2"}
+{"id":12,"cmd":"status"}
+{"id":12,"ok":true,"state":"IDLE","pos_mm":10.0,"zeroed":false,"drive":"off","fault":null,"calibrated":true,"uptime_ms":8904}
+{"id":13,"cmd":"config.set","key":"pitch_mm","value":null}
+{"id":13,"ok":true,"key":"pitch_mm","value":null}

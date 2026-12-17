@@ -1,0 +1,12 @@
+{"id":1,"cmd":"hello","proto":"1.0","client":"Lobster Roll 0.1.0"}
+{"id":1,"ok":true,"device":"Robolobster","fw":"0.1.0","proto":"1.0","hw":"AIO-A","serial":"F412FA6B1C30","caps":["status","move","raw","advance","stop","estop","reset","tension","zero","config","ping"],"calibrated":false,"limits":{"max_move_mm":250,"max_speed_mm_s":9,"max_tension_mm":2,"pitch_mm":[10,120]}}
+{"id":2,"cmd":"zero"}
+{"id":2,"ok":true,"pos_mm":0.0}
+{"id":3,"cmd":"tension"}
+{"id":3,"ok":true,"state":"MOVING","eta_ms":141,"moved_mm":0.0}
+{"ev":"done","ref":3,"moved_mm":0.0,"pos_mm":0.0}
+{"id":4,"cmd":"tension","mm":0.5}
+{"id":4,"ok":true,"state":"MOVING","eta_ms":316,"moved_mm":0.0}
+{"ev":"done","ref":4,"moved_mm":0.0,"pos_mm":0.0}
+{"id":5,"cmd":"tension","mm":3.0}
+{"id":5,"ok":false,"err":"LIMIT","msg":"tension mm 3 is above max_tension_mm 2"}

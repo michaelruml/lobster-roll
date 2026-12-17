@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/michaelruml/lobster-roll/raw/main/protocol/schema/event.schema.json",
+  "title": "Robolobster protocol v1.0: event (device to host, unsolicited)",
+  "description": "One event line, as protocol/SPEC.md sections 2.3 and 6 define it: an ev string and no id. A host ignores an event it does not know; this schema covers the v1.0 events only. Unknown fields are allowed and ignored.",
+  "type": "object",
+  "required": ["ev"],
+  "properties": { "ev": { "type": "string" } },
+  "not": { "required": ["id"] },
+  "oneOf": [
+    { "$ref": "#/$defs/boot" },
+    { "$ref": "#/$defs/done" },
+    { "$ref": "#/$defs/stopped" },
+    { "$ref": "#/$defs/estop" },
+    { "$ref": "#/$defs/fault" },
+    { "$ref": "#/$defs/log" }
+  ],
+  "$defs": {
+    "ref": {
+      "description": "The id of the request that started the motion.",
+      "$ref": "request.schema.json#/$defs/id"
+    },
+    "boot": {
+      "description": "Once after every start, before anything else. The host must send hello again.",
+      "required": ["ev", "reason"],
+      "properties": {
+        "ev": { "const": "boot" },
+        "reason": { "enum": ["por", "wdt", "brownout", "sw"] }
+      }
+    },
+    "done": {
+      "description": "A move, advance or tension ran to the end. moved_mm is the net film move; pos_mm the commanded position after it.",
+      "required": ["ev", "ref", "moved_mm", "pos_mm"],
+      "properties": {
+        "ev": { "const": "done" },
+        "ref": { "$ref": "#/$defs/ref" },
+        "moved_mm": { "type": "number" },
+        "pos_mm": { "type": "number" }
+      }
+    },
+    "stopped": {
+      "description": "A motion ended early.",
+      "required": ["ev", "ref", "moved_mm", "pos_mm", "reason"],
+      "properties": {
+        "ev": { "const": "stopped" },
+        "ref": { "$ref": "#/$defs/ref" },
+        "moved_mm": { "type": "number" },
+        "pos_mm": { "type": "number" },
+        "reason": { "enum": ["stop", "estop", "host_timeout", "timeout", "disconnect"] }
+      }
+    },
+    "estop": {
+      "description": "The device entered ESTOP.",
+      "required": ["ev", "pos_mm"],
+      "properties": {
+        "ev": { "const": "estop" },
+        "pos_mm": { "type": "number" }
+      }
+    },
+    "fault": {
+      "description": "The device entered FAULT.",
+      "required": ["ev", "code"],
+      "properties": {
+        "ev": { "const": "fault" },
+        "code": { "$ref": "reply.schema.json#/$defs/fault_code" },
+        "msg": { "type": "string" }
+      }
+    },
+    "log": {
+      "description": "Debug builds only (caps has \"log\"). For people, not programs.",
+      "required": ["ev", "level", "msg"],
+      "properties": {
+        "ev": { "const": "log" },
+        "level": { "enum": ["debug", "info", "warn", "error"] },
+        "msg": { "type": "string" }
+      }
+    }
+  }
+}

@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/michaelruml/lobster-roll/raw/main/protocol/schema/reply.schema.json",
+  "title": "Robolobster protocol v1.0: reply (device to host)",
+  "description": "One reply line, as protocol/SPEC.md sections 2.2, 3 and 5 define it. The top level is oneOf success or error. A reply does not name its command and unknown fields are allowed, so the per-command result shapes overlap (a reset reply also fits stop's); the success branch therefore takes anyOf them. To check a reply against the command it answers, validate it against $defs/success together with $defs/<cmd>. Refers to request.schema.json for ids and settings.",
+  "type": "object",
+  "oneOf": [{ "$ref": "#/$defs/success" }, { "$ref": "#/$defs/error" }],
+  "$defs": {
+    "success": {
+      "type": "object",
+      "required": ["id", "ok"],
+      "properties": {
+        "id": { "$ref": "request.schema.json#/$defs/id" },
+        "ok": { "const": true }
+      },
+      "anyOf": [
+        { "$ref": "#/$defs/hello" },
+        { "$ref": "#/$defs/status" },
+        { "$ref": "#/$defs/motion" },
+        { "$ref": "#/$defs/stop" },
+        { "$ref": "#/$defs/estop" },
+        { "$ref": "#/$defs/reset" },
+        { "$ref": "#/$defs/zero" },
+        { "$ref": "#/$defs/config" },
+        { "$ref": "#/$defs/ping" }
+      ]
+    },
+    "error": {
+      "description": "SPEC 2.2 and 7. id is null only when the device could not read one.",
+      "type": "object",
+      "required": ["id", "ok", "err", "msg"],
+      "properties": {
+        "id": {
+          "anyOf": [{ "$ref": "request.schema.json#/$defs/id" }, { "type": "null" }]
+        },
+        "ok": { "const": false },
+        "err": { "$ref": "#/$defs/error_code" },
+        "msg": { "type": "string" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "err": { "const": "PROTO_VERSION" } } },
+          "then": {
+            "required": ["proto"],
+            "properties": { "proto": { "$ref": "request.schema.json#/$defs/proto" } }
+          }
+        },
+        {
+          "if": { "properties": { "id": { "type": "null" } } },
+          "then": { "properties": { "err": { "enum": ["LINE_TOO_LONG", "BAD_ARG"] } } }
+        }
+      ]
+    },
+    "error_code": {
+      "description": "SPEC 7. A later minor version may add codes.",
+      "enum": [
+        "BUSY",
+        "BAD_ARG",
+        "LIMIT",
+        "ESTOP",
+        "FAULT",
+        "UNKNOWN_CMD",
+        "PROTO_VERSION",
+        "LINE_TOO_LONG",
+        "TIMEOUT",
+        "NOT_CONFIGURED",
+        "HOST_TIMEOUT"
+      ]
+    },
+    "state": {
+      "description": "SPEC 10.",
+      "enum": ["IDLE", "MOVING", "STOPPING", "ESTOP", "FAULT"]
+    },
+    "fault_code": {
+      "description": "The codes a FAULT can have in v1.0 (SPEC 6, 10).",
+      "enum": ["HOST_TIMEOUT", "TIMEOUT"]
+    },
+    "hello": {
+      "description": "SPEC 3.",
+      "required": ["device", "fw", "proto", "hw", "serial", "caps", "calibrated", "limits"],
+      "properties": {
+        "device": { "const": "Robolobster" },
+        "fw": {
+          "description": "SemVer, independent of proto.",
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+        },
+        "proto": { "$ref": "request.schema.json#/$defs/proto" },
+        "hw": { "type": "string", "minLength": 1 },
+        "serial": { "type": "string", "minLength": 1 },
+        "caps": {
+          "description": "SPEC 4.1. A later minor version may add values.",
+          "type": "array",
+          "items": { "type": "string" },
+          "uniqueItems": true
+        },
+        "calibrated": { "type": "boolean" },
+        "limits": {
+          "type": "object",
+          "required": ["max_move_mm", "max_speed_mm_s", "max_tension_mm", "pitch_mm"],
+          "properties": {
+            "max_move_mm": { "type": "number", "exclusiveMinimum": 0 },
+            "max_speed_mm_s": { "type": "number", "exclusiveMinimum": 0 },
+            "max_tension_mm": { "type": "number", "exclusiveMinimum": 0 },
+            "pitch_mm": {
+              "description": "[min, max] accepted for the pitch_mm setting.",
+              "type": "array",
+              "prefixItems": [
+                { "type": "number", "exclusiveMinimum": 0 },
+                { "type": "number", "exclusiveMinimum": 0 }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        }
+      }
+    },
+    "status": {
+      "description": "SPEC 5.1.",
+      "required": ["state", "pos_mm", "zeroed", "drive", "fault", "calibrated", "uptime_ms"],
+      "properties": {
+        "state": { "$ref": "#/$defs/state" },
+        "pos_mm": { "type": "number" },
+        "zeroed": { "type": "boolean" },
+        "drive": { "enum": ["on", "off"] },
+        "fault": { "anyOf": [{ "$ref": "#/$defs/fault_code" }, { "type": "null" }] },
+        "calibrated": { "type": "boolean" },
+        "uptime_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "motion": {
+      "description": "The reply to an accepted move, advance or tension (SPEC 5.2, 5.4, 5.8). moved_mm is the net film move; the motion ends with one done or stopped event.",
+      "required": ["state", "eta_ms", "moved_mm"],
+      "properties": {
+        "state": { "$ref": "#/$defs/state" },
+        "eta_ms": { "type": "integer", "minimum": 0 },
+        "moved_mm": { "type": "number" }
+      }
+    },
+    "move": { "$ref": "#/$defs/motion" },
+    "advance": { "$ref": "#/$defs/motion" },
+    "tension": { "$ref": "#/$defs/motion" },
+    "stop": {
+      "description": "SPEC 5.5. STOPPING if a motion was running, otherwise the unchanged state.",
+      "required": ["state"],
+      "properties": { "state": { "$ref": "#/$defs/state" } }
+    },
+    "estop": {
+      "description": "SPEC 5.6.",
+      "required": ["state"],
+      "properties": { "state": { "const": "ESTOP" } }
+    },
+    "reset": {
+      "description": "SPEC 5.7.",
+      "required": ["state", "pos_mm"],
+      "properties": {
+        "state": { "const": "IDLE" },
+        "pos_mm": { "type": "number" }
+      }
+    },
+    "zero": {
+      "description": "SPEC 5.9.",
+      "required": ["pos_mm"],
+      "properties": { "pos_mm": { "const": 0 } }
+    },
+    "config": {
+      "description": "SPEC 5.10: the setting as stored.",
+      "$ref": "request.schema.json#/$defs/config_value"
+    },
+    "config.get": { "$ref": "#/$defs/config" },
+    "config.set": { "$ref": "#/$defs/config" },
+    "ping": {
+      "description": "SPEC 5.11.",
+      "required": ["pong"],
+      "properties": { "pong": { "const": true } }
+    }
+  }
+}

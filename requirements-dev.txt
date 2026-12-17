@@ -2,3 +2,5 @@
 ruff==0.17.5
 # Type checks for Lobster Roll's own code only (pyrightconfig.json). Run:  .venv/bin/pyright
 pyright==1.1.414
+# Validates the golden protocol examples against protocol/schema/ (tests/lr_tests/test_protocol_schema.py)
+jsonschema==4.26.0

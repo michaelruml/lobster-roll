@@ -1,0 +1,31 @@
+{"id":1,"cmd":"hello","proto":"1.0","client":"Lobster Roll 0.1.0"}
+{"id":1,"ok":true,"device":"Robolobster","fw":"0.1.0","proto":"1.0","hw":"AIO-A","serial":"F412FA6B1C30","caps":["status","move","raw","advance","stop","estop","reset","tension","zero","config","ping"],"calibrated":false,"limits":{"max_move_mm":250,"max_speed_mm_s":9,"max_tension_mm":2,"pitch_mm":[10,120]}}
+{"id":2,"cmd":"zero"}
+{"id":2,"ok":true,"pos_mm":0.0}
+{"id":3,"cmd":"move","mm":10.0}
+{"id":3,"ok":true,"state":"MOVING","eta_ms":1967,"moved_mm":10.0}
+{"id":4,"cmd":"reset"}
+{"id":4,"ok":false,"err":"BUSY","msg":"a move is running"}
+{"ev":"done","ref":3,"moved_mm":10.0,"pos_mm":10.0}
+{"id":5,"cmd":"reset"}
+{"id":5,"ok":true,"state":"IDLE","pos_mm":10.0}
+{"id":6,"cmd":"move","mm":38.0}
+{"id":6,"ok":true,"state":"MOVING","eta_ms":6633,"moved_mm":38.0}
+{"ev":"stopped","ref":6,"moved_mm":9.1,"pos_mm":19.1,"reason":"host_timeout"}
+{"ev":"fault","code":"HOST_TIMEOUT","msg":"no line from the host for 1.5 s"}
+{"id":7,"cmd":"move","mm":1.0}
+{"id":7,"ok":false,"err":"FAULT","msg":"in FAULT (HOST_TIMEOUT); send reset"}
+{"id":8,"cmd":"status"}
+{"id":8,"ok":true,"state":"FAULT","pos_mm":19.1,"zeroed":true,"drive":"off","fault":"HOST_TIMEOUT","calibrated":false,"uptime_ms":24876}
+{"id":9,"cmd":"reset"}
+{"id":9,"ok":true,"state":"IDLE","pos_mm":0.0}
+{"id":10,"cmd":"status"}
+{"id":10,"ok":true,"state":"IDLE","pos_mm":0.0,"zeroed":false,"drive":"off","fault":null,"calibrated":false,"uptime_ms":25110}
+{"id":11,"cmd":"move","mm":38.0}
+{"id":11,"ok":true,"state":"MOVING","eta_ms":6633,"moved_mm":38.0}
+{"id":12,"cmd":"ping"}
+{"id":12,"ok":true,"pong":true}
+{"ev":"stopped","ref":11,"moved_mm":30.2,"pos_mm":30.2,"reason":"timeout"}
+{"ev":"fault","code":"TIMEOUT","msg":"motion ran past its 10950 ms time limit"}
+{"id":13,"cmd":"reset"}
+{"id":13,"ok":true,"state":"IDLE","pos_mm":0.0}

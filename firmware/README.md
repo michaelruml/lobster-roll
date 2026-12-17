@@ -7,7 +7,8 @@ steppers through ULN2003 boards and talks to Lobster Roll over USB-C. It speaks 
 Status: the whole firmware is in place and both profiles build: board facts, settings, half-step
 sequencer, coil HAL, motion planner, safety rules, protocol state machine and step executor (pure C,
 host unit tests), and the ESP-IDF glue (step timer, USB CDC-ACM and UART transports, watchdogs,
-brown-out). Nothing has run on real hardware or in QEMU yet.
+brown-out). The `uart` build passes the protocol conformance suite in Espressif QEMU (see *QEMU*
+below); nothing has run on real hardware yet.
 
 ## Layout
 
@@ -45,7 +46,10 @@ with `NOT_CONFIGURED` (SPEC §3.1). Only the bench session (phase 11) may set it
 it has written the measured pin order and directions into `main/board_config.h`.
 
 In the `uart` build UART0 carries the protocol, so the application log is switched off. The ROM
-still prints a few lines at reset; the host resynchronises on the next newline.
+still prints a few lines at reset; the host resynchronises on the next newline. The secondary
+console on the USB-Serial-JTAG is off as well: it links ESP-IDF's USJ connection monitor, which
+waits at start-up for a BBPLL calibration that QEMU does not emulate, so the firmware would hang
+before `app_main`.
 
 ## Toolchain
 
@@ -103,13 +107,60 @@ otherwise CMake fetches them from GitHub at the same releases.
 
 `device_fixture.c` runs the core on a virtual clock with a fake host and a fake step executor.
 
-### CI
+## QEMU
+
+The `uart` build runs in [Espressif's QEMU](https://github.com/espressif/esp-toolchain-docs/tree/main/qemu/esp32s3),
+which emulates the S3's CPUs, UART and timers but no USB and no GPIO: the protocol core, the
+planner, the executor and the step timer run as on the board, the coils and the product's USB link
+do not. Install it once into ESP-IDF's tools:
+
+```sh
+python "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa
+```
+
+It links against a few shared libraries: on Debian/Ubuntu
+`apt-get install libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0`, on macOS
+`brew install libgcrypt glib pixman sdl2 libslirp`. Then, from the repository root:
+
+```sh
+tools/run_qemu.sh            # build uart, merge the flash image, start QEMU, wait for `boot`
+ROBOLOBSTER_URL=socket://localhost:5555 python -m unittest discover -s tests -p "test_*conformance*.py"
+tools/run_qemu.sh --stop
+```
+
+`tools/run_qemu.sh` builds the `uart` profile, merges bootloader, partition table and app into one
+4 MB image (`build-uart/flash.bin`, `esptool.py merge_bin`), and starts
+`qemu-system-xtensa -machine esp32s3 -nographic -drive file=flash.bin,if=mtd,format=raw -serial tcp::5555,server,nowait`
+in the background (log in `build-uart/qemu.log`). It returns once the port accepts connections and
+the firmware has sent its `boot` event, so nothing reaches UART0 while it boots. `--no-build` reuses
+the last build; `QEMU_PORT` and `QEMU_WAIT_S` change the port (5555) and the wait (30 s). After
+changing `sdkconfig.defaults` or `sdkconfig.uart` the script starts `build-uart/sdkconfig` afresh,
+so the profile change takes effect.
+
+QEMU runs in real time, and the suite treats it like any real target: 5 s for a reply, 3 s of slack
+on every expected event, short moves. On Linux every test that applies passes (36 of 42, in about
+100 s); the 6 skipped are the ones that skip on any non-simulated target (the four that reach into a
+simulator, the calib write, the unverified device). No test is skipped for QEMU's sake.
+
+**Use Linux for the motion tests.** On macOS QEMU's timers fire only to the millisecond, so the
+250 µs step timer runs at about a fifth of its rate: every move falls behind its plan and ends in
+the firmware's `TIMEOUT` fault, and the 13 tests that move fail there (the other 23 pass). QEMU's
+`-icount` does not cure it (idle time still follows the host's coarse sleeps) and brings boot-time
+crashes of its own, so the script does not use it.
+
+## CI
 
 The `firmware` job in `.github/workflows/lobster-roll.yml` runs the two builds above and the host
 unit tests inside `espressif/idf:v5.5.7`. It uploads `build-product/*.bin` and `build-uart/*.bin` as
 the artefact `robolobster-firmware`.
 
-### How the glue drives the protocol core
+The `firmware-qemu` job, in the same image, installs QEMU with `idf_tools.py install qemu-xtensa`,
+starts `tools/run_qemu.sh` and runs the conformance suite against `socket://localhost:5555`. It
+discovers from `tests/conformance` (`-s tests/conformance -t tests`): the image has none of the
+app's dependencies, and discovering from `tests` would import `tests/lr_tests`, which loads the
+whole app.
+
+## How the glue drives the protocol core
 
 `components/protocol/include/protocol.h` is the contract for the ESP-IDF glue: `proto_init()` at
 boot (emits `boot`), `proto_rx()` with the host's bytes, `proto_tick()` every few ms, the step timer

@@ -2,8 +2,9 @@
 # suite (DumbConvert's and Lobster Roll's) on macOS and Linux, plus NegPy's own tests. Upstream's
 # workflow files stay as DumbConvert ships them and are disabled on this fork (docs/UPSTREAM.md).
 # The protocol check runs next to the hook check. The firmware job builds the Robolobster firmware
-# (both ESP-IDF profiles) and runs its host unit tests; later phases add the firmware-qemu and
-# Linux-portability jobs here.
+# (both ESP-IDF profiles) and runs its host unit tests; the firmware-qemu job runs the protocol
+# conformance suite against the uart build in Espressif QEMU. A later phase adds the
+# Linux-portability job here.
 name: Lobster Roll
 
 on:
@@ -78,7 +79,7 @@ jobs:
 
       # The Robolobster protocol conformance suite (tests/conformance/), first against the in-process
       # simulator (ROBOLOBSTER_URL defaults to loop://sim), then in real time against the simulator
-      # served over TCP, the way the client reaches QEMU. The firmware jobs run it against QEMU later.
+      # served over TCP, the way the client reaches QEMU. The firmware-qemu job runs it against QEMU.
       - name: Protocol conformance (loop://sim)
         run: python -m unittest discover -s tests -p "test_*conformance*.py" -v
 
@@ -156,3 +157,55 @@ jobs:
             firmware/build-product/*.bin
             firmware/build-uart/*.bin
           if-no-files-found: error
+
+  firmware-qemu:
+    # The protocol conformance suite against the firmware itself: the `uart` build profile in
+    # Espressif QEMU, whose UART0 is a TCP socket (tools/run_qemu.sh, firmware/README.md). QEMU has
+    # no USB and no GPIO, so this covers the protocol core, the motion planner, the executor and the
+    # step timer, not the coils or the product's USB link.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: espressif/idf:v5.5.7
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      # Espressif's QEMU and the shared libraries it links against.
+      - name: Install QEMU
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0
+          . "$IDF_PATH/export.sh" > /dev/null
+          python "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa
+
+      # The suite needs only the protocol client and the schemas' validator, not the app. It runs
+      # from tests/conformance (with tests/ as the top level), so discovery does not import
+      # tests/lr_tests, which loads the whole DumbConvert app.
+      - name: Install the suite's dependencies
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          pip install "pyserial>=3.5" "jsonschema==4.26.0"
+
+      # Builds the uart profile, merges the flash image, starts QEMU and waits for the port and the
+      # firmware's boot event.
+      - name: Start the firmware in QEMU
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          tools/run_qemu.sh
+
+      # In real time, so the suite's real-target allowances apply: 5 s for a reply, 3 s of slack on
+      # every expected event. Skipped here as against any non-simulated target: the four tests that
+      # reach into a simulator, the calib write and the unverified-device test.
+      - name: Protocol conformance (QEMU, socket://localhost:5555)
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          ROBOLOBSTER_URL=socket://localhost:5555 \
+            python -m unittest discover -s tests/conformance -t tests -p "test_*conformance*.py" -v
+
+      - name: QEMU log
+        if: always()
+        run: |
+          cat firmware/build-uart/qemu.log || true
+          tools/run_qemu.sh --stop

@@ -57,5 +57,8 @@ runs against any of them through `ROBOLOBSTER_URL` (see [protocol/README.md](../
 ROBOLOBSTER_URL=socket://localhost:5555 .venv/bin/python -m unittest discover -s tests -p "test_*conformance*.py"
 ```
 
+`tools/run_qemu.sh` serves the firmware itself on the same port, in Espressif QEMU (see
+[firmware/README.md](../firmware/README.md#qemu); the motion tests need a Linux host).
+
 Tests that need the switch set it with `unittest.mock.patch.dict(os.environ, ...)`, never in the
 shell that runs the suite; `tests/lr_tests/test_open_device.py` shows how.

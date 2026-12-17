@@ -11,3 +11,8 @@ CONFIG_ROBOLOBSTER_PINMAP_VERIFIED=y
 # next newline and wait for the `boot` event, SPEC §1 and §4.)
 CONFIG_ESP_CONSOLE_NONE=y
 CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
+
+# No secondary console on the USB-Serial-JTAG either. That console links ESP-IDF's USJ connection
+# monitor, whose start-up waits for the BBPLL calibration to finish; Espressif QEMU does not
+# emulate the BBPLL, so the firmware would hang before app_main.
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

@@ -118,13 +118,14 @@ class FilmFormat:
 
 # 35 mm: 36 x 24 mm frames, 8 perforations per frame (KS: 2.8 x 1.98 mm, 2.0 mm in from the edge).
 FORMAT_35 = FilmFormat("35 mm", 35.0, (36.0, 24.0), 38.0, perforations=True)
-# 120: 61 mm wide, the image about 56 mm across; the pitch is typical and varies by camera (LH-AIO §2).
+# 120: 61.5 mm wide (v16 model `filmHeight120`, corrected from 61.0 by LH-AIO, 2026-12-17; only changes
+# how the strip is drawn), the image about 56 mm across; the pitch is typical and varies by camera (LH-AIO §2).
 FORMATS: tuple[FilmFormat, ...] = (
     FORMAT_35,
-    FilmFormat("120 6×4.5", 61.0, (41.5, 56.0), 47.0),
-    FilmFormat("120 6×6", 61.0, (56.0, 56.0), 63.0),
-    FilmFormat("120 6×7", 61.0, (70.0, 56.0), 77.0),
-    FilmFormat("120 6×9", 61.0, (84.0, 56.0), 92.0),
+    FilmFormat("120 6×4.5", 61.5, (41.5, 56.0), 47.0),
+    FilmFormat("120 6×6", 61.5, (56.0, 56.0), 63.0),
+    FilmFormat("120 6×7", 61.5, (70.0, 56.0), 77.0),
+    FilmFormat("120 6×9", 61.5, (84.0, 56.0), 92.0),
 )
 
 PERF_PITCH_MM = 4.75

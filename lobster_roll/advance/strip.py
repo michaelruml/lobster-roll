@@ -20,6 +20,12 @@ Lengths and margins:
 Loading. The gate sits half-way between the sections, 101.5 mm from each. A strip is fed in leader first
 until the first section grips it, about 5 mm past its rollers (estimated), so its leading edge starts
 96.5 mm before the gate centre. Positions below are film travel from that loading point.
+
+Uncut rolls. A whole roll goes through in one piece, so it needs no leader (`UNCUT_LEADER_MM`, 0) and
+its length is its frames times the pitch (`uncut_length_mm`): 35 mm has 36 or 24 frames (1,368 or
+912 mm), 120 has 16, 12, 10 or 8 (6×4.5, 6×6, 6×7, 6×9). These, and the simulator's strip-length cap
+(`SIM_MAX_STRIP_MM`, about 2,000 mm; the only device limit is 250 mm per move), are not defined in the
+design: they are placeholders from standard film arithmetic (LH-AIO review, 2026-12-17).
 """
 
 from __future__ import annotations
@@ -33,7 +39,10 @@ __all__ = [
     "MIN_STRIP_MM",
     "NIP_SPACING_MM",
     "RECOMMENDED_STRIP_MM",
+    "SIM_MAX_STRIP_MM",
     "StripCheck",
+    "UNCUT_FRAMES",
+    "UNCUT_LEADER_MM",
     "EJECT_MARGIN_MM",
     "FEED_IN_MM",
     "LOAD_TO_GATE_MM",
@@ -44,6 +53,7 @@ __all__ = [
     "leader_needed_mm",
     "load_move_mm",
     "strip_length_mm",
+    "uncut_length_mm",
 ]
 
 NIP_SPACING_MM = 203.0                                  # measured (model)
@@ -54,6 +64,20 @@ LEADER_STEP_MM = 10.0                                   # leaders are asked for 
 FEED_IN_MM = 5.0                                        # fed this far past the first section's rollers, estimated
 LOAD_TO_GATE_MM = NIP_SPACING_MM / 2 - FEED_IN_MM       # 96.5 mm: leading edge at loading -> gate centre
 EJECT_MARGIN_MM = 10.0                                  # past the second section, so the next strip goes in clear
+
+# Uncut rolls: frames per roll by format (`strategy.PRESETS` names), the first value the default.
+# FILM-NUMBER: not defined in the design, placeholder (LH-AIO review 2026-12-17)
+UNCUT_FRAMES: dict[str, tuple[int, ...]] = {
+    "35 mm": (36, 24),
+    "120 6×4.5": (16,),
+    "120 6×6": (12,),
+    "120 6×7": (10,),
+    "120 6×9": (8,),
+}
+# FILM-NUMBER: not defined in the design, placeholder (LH-AIO review 2026-12-17)
+UNCUT_LEADER_MM = 0.0                                   # an uncut roll crosses on its own: leader off by default
+# FILM-NUMBER: not defined in the design, placeholder (LH-AIO review 2026-12-17)
+SIM_MAX_STRIP_MM = 2000.0                               # the Simulator window's strip-length cap, not a device limit
 
 _EPS = 1e-6                                             # float slack: 6 × 38.0 must count as 228
 
@@ -71,6 +95,12 @@ def strip_length_mm(frames: int, pitch_mm: float) -> float:
     if frames < 0 or pitch_mm < 0:
         raise ValueError(f"frames and pitch must not be negative: {frames}, {pitch_mm}")
     return frames * pitch_mm
+
+
+# FILM-NUMBER: not defined in the design, placeholder (LH-AIO review 2026-12-17)
+def uncut_length_mm(frames: int, pitch_mm: float) -> float:
+    """The length of an uncut roll of `frames` frames at `pitch_mm` apart (35 mm: 36 × 38 = 1,368 mm)."""
+    return strip_length_mm(frames, pitch_mm)
 
 
 def leader_needed_mm(strip_mm: float) -> float:

@@ -1,0 +1,173 @@
+{
+  "version": 1,
+  "author": "Lobster Roll",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-s3-devkitc-1",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "chip-uln2003-28byj48",
+      "id": "nip1",
+      "top": -38.4,
+      "left": 220,
+      "attrs": {
+        "label": "first nip",
+        "gearRatio": "63.68395"
+      }
+    },
+    {
+      "type": "chip-uln2003-28byj48",
+      "id": "nip2",
+      "top": 105.6,
+      "left": 220,
+      "attrs": {
+        "label": "second nip",
+        "gearRatio": "63.68395"
+      }
+    },
+    {
+      "type": "wokwi-logic-analyzer",
+      "id": "la",
+      "top": 268.8,
+      "left": 220,
+      "attrs": {
+        "channelNames": "nip1_IN1,nip1_IN2,nip1_IN3,nip1_IN4,nip2_IN1,nip2_IN2,nip2_IN3,nip2_IN4",
+        "bufferSize": "1000000"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "esp:1",
+      "nip1:IN1",
+      "orange",
+      []
+    ],
+    [
+      "esp:1",
+      "la:D0",
+      "orange",
+      []
+    ],
+    [
+      "esp:2",
+      "nip1:IN2",
+      "gold",
+      []
+    ],
+    [
+      "esp:2",
+      "la:D1",
+      "gold",
+      []
+    ],
+    [
+      "esp:4",
+      "nip1:IN3",
+      "green",
+      []
+    ],
+    [
+      "esp:4",
+      "la:D2",
+      "green",
+      []
+    ],
+    [
+      "esp:5",
+      "nip1:IN4",
+      "blue",
+      []
+    ],
+    [
+      "esp:5",
+      "la:D3",
+      "blue",
+      []
+    ],
+    [
+      "esp:5V",
+      "nip1:VCC",
+      "red",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "nip1:GND",
+      "black",
+      []
+    ],
+    [
+      "esp:10",
+      "nip2:IN1",
+      "orange",
+      []
+    ],
+    [
+      "esp:10",
+      "la:D4",
+      "orange",
+      []
+    ],
+    [
+      "esp:11",
+      "nip2:IN2",
+      "gold",
+      []
+    ],
+    [
+      "esp:11",
+      "la:D5",
+      "gold",
+      []
+    ],
+    [
+      "esp:12",
+      "nip2:IN3",
+      "green",
+      []
+    ],
+    [
+      "esp:12",
+      "la:D6",
+      "green",
+      []
+    ],
+    [
+      "esp:13",
+      "nip2:IN4",
+      "blue",
+      []
+    ],
+    [
+      "esp:13",
+      "la:D7",
+      "blue",
+      []
+    ],
+    [
+      "esp:5V",
+      "nip2:VCC",
+      "red",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "nip2:GND",
+      "black",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "la:GND",
+      "black",
+      []
+    ]
+  ],
+  "dependencies": {}
+}

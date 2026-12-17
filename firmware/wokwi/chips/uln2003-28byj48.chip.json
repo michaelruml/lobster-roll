@@ -1,0 +1,5 @@
+{
+  "name": "ULN2003 + 28BYJ-48",
+  "author": "Lobster Roll",
+  "pins": ["IN1", "IN2", "IN3", "IN4", "VCC", "GND"]
+}

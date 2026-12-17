@@ -8,7 +8,8 @@ Status: the whole firmware is in place and both profiles build: board facts, set
 sequencer, coil HAL, motion planner, safety rules, protocol state machine and step executor (pure C,
 host unit tests), and the ESP-IDF glue (step timer, USB CDC-ACM and UART transports, watchdogs,
 brown-out). The `uart` build passes the protocol conformance suite in Espressif QEMU (see *QEMU*
-below); nothing has run on real hardware yet.
+below); a Wokwi project with modelled ULN2003 + 28BYJ-48 drivers is in `wokwi/` (see *Wokwi*);
+nothing has run on real hardware yet.
 
 ## Layout
 
@@ -24,6 +25,7 @@ below); nothing has run on real hardware yet.
 | `components/safety/` | Keep-alive, move cap and time limit, tension cap, e-stop latch, coils-off rule | pure C |
 | `components/executor/` | Runs the active plan on the steppers: a queue of per-tick step targets, filled by the motion task, drained by the step timer's ISR | pure C |
 | `components/transport/` | TinyUSB CDC-ACM (`transport_cdc.c`) or UART0 (`transport_uart.c`) behind one interface, with a receive and a send task | yes |
+| `wokwi/` | The Wokwi project: `diagram.json`, `wokwi.toml`, the ULN2003 + 28BYJ-48 custom chip (`wokwi/README.md`) | no |
 | `components/config/` | Settings (`pitch_mm`, speeds, `backlash_mm`, `pretension_mm`, `lead_pct`, the opaque `calib` block) and their NVS storage | pure C, NVS part ESP-IDF |
 
 The pure-C components have no ESP-IDF dependency: their `CMakeLists.txt` registers an ESP-IDF
@@ -39,6 +41,7 @@ project component of the same name would replace it and break the build.
 |---|---|---|---|
 | `product` | `sdkconfig.defaults` + `sdkconfig.product` | TinyUSB CDC-ACM on the USB-C port, product string "Robolobster" | unverified until phase 11 |
 | `uart` | `sdkconfig.defaults` + `sdkconfig.uart` | UART0, 115200 baud, for QEMU | verified (emulation only) |
+| `wokwi` | `sdkconfig.defaults` + `sdkconfig.product` + `sdkconfig.wokwi` | as `product`, for the Wokwi simulator | verified (emulation only) |
 
 `BOARD_PINMAP_VERIFIED` follows `CONFIG_ROBOLOBSTER_PINMAP_VERIFIED` (default `n`). While it is 0
 the device reports `"unverified"` in the `hello` caps and refuses `move`, `advance` and `tension`
@@ -74,10 +77,11 @@ From this folder:
 ```sh
 idf.py -B build-product -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.product" build
 idf.py -B build-uart    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.uart"    build
+idf.py -B build-wokwi   -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.product;sdkconfig.wokwi" build
 ```
 
 Each profile keeps its generated `sdkconfig` inside its build folder (`CMakeLists.txt` sets
-`SDKCONFIG`), so the two never overwrite each other. To change a setting for one build, run
+`SDKCONFIG`), so the profiles never overwrite each other. To change a setting for one build, run
 `idf.py -B build-product menuconfig`; to change it for good, edit the profile file and delete the
 build folder.
 
@@ -103,6 +107,7 @@ otherwise CMake fetches them from GitHub at the same releases.
 | `test_safety.c` | The caps, the time limit (profile × 1.5 + 1 s), the keep-alive (1.5 s), the e-stop latch, the drive rule. |
 | `test_protocol.c` | The protocol core end to end: the state table of SPEC §10.2, the error order of §7, framing and the 512-byte cap, hello and the unverified device, keep-alive, time limit, e-stop, disconnect, coils off within 50 ms of the last step, settings and the calib block. |
 | `test_golden.c` | Replays every file in `protocol/examples/v1.0/` against the core and compares each reply and event byte for byte (see its header for how the illustrative parts are settled). |
+| `test_uln2003_chip.c` | The Wokwi custom chip (`wokwi/chips/uln2003-28byj48.chip.c`, against the fake Chips API in `wokwi_fake/`) fed with `components/stepper`'s patterns, written line by line as `rl_hal` writes them: signed half-step counts, no false steps from the line bursts, phase errors for skipped phases and patterns outside the table, phase held through coils off, gear ratio 63.68395 (default) or 64. |
 | `test_executor.c` | The core, the executor and a simulated step timer wired as `main.c` wires them: moves step exactly to their final targets, one half-step per tick at most, one reversal in a reverse move; coils on only in `MOVING`/`STOPPING` and off within one 2 ms motion-task period of the last step; e-stop, disconnect and fault turn them off in the call that handles them; a ramped stop never steps back; a stuck step timer ends in the time-limit fault. |
 
 `device_fixture.c` runs the core on a virtual clock with a fake host and a fake step executor.
@@ -147,6 +152,15 @@ simulator, the calib write, the unverified device). No test is skipped for QEMU'
 the firmware's `TIMEOUT` fault, and the 13 tests that move fail there (the other 23 pass). QEMU's
 `-icount` does not cure it (idle time still follows the host's coarse sleeps) and brings boot-time
 crashes of its own, so the script does not use it.
+
+## Wokwi
+
+`wokwi/` runs the `wokwi` build in the [Wokwi](https://docs.wokwi.com) simulator, which emulates
+the GPIOs and the S3's USB: an ESP32-S3 with a ULN2003 + 28BYJ-48 custom chip on each nip's four
+driver inputs (GPIO 1/2/4/5 and 10/11/12/13) that counts half-steps and reports phase errors, and an
+8-channel logic analyser on the same lines (VCD export). The serial port is offered as
+`rfc2217://localhost:4000`. Running it needs the VS Code extension or wokwi-cli with a
+`WOKWI_CLI_TOKEN`; see `wokwi/README.md`, which also records which serial port carries the protocol.
 
 ## CI
 
@@ -211,5 +225,5 @@ Press **RESET** afterwards if the board does not restart on its own. `idf.py -B 
 monitor` does not show the log in the `product` build: the console is on UART0 (GPIO 43/44), which
 needs a 3.3 V USB-UART adapter.
 
-Never flash the `uart` build to a real board: it treats the pin map as verified and would drive the
-motors with guessed coil sequences, which buzz them or turn them the wrong way.
+Never flash the `uart` or `wokwi` build to a real board: each treats the pin map as verified and
+would drive the motors with guessed coil sequences, which buzz them or turn them the wrong way.

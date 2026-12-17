@@ -1,0 +1,8 @@
+# Profile "wokwi": the product firmware (sdkconfig.product, TinyUSB CDC-ACM) for the Wokwi simulator
+# (wokwi/README.md). Layered on the product profile:
+#   -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.product;sdkconfig.wokwi"
+#
+# Emulation only: the coils drive Wokwi's ULN2003 + 28BYJ-48 custom chips, not real motors, so the
+# pin map counts as verified and motion is allowed. The plain product build stays unverified until
+# phase 11; never flash this build to a real board.
+CONFIG_ROBOLOBSTER_PINMAP_VERIFIED=y

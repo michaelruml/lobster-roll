@@ -30,8 +30,8 @@
 #include "sdkconfig.h"
 
 /* 1 once the pin order and directions below have been checked on the bench. Follows the Kconfig
- * option CONFIG_ROBOLOBSTER_PINMAP_VERIFIED (default n). sdkconfig.uart (QEMU) sets it for
- * emulation; sdkconfig.product may set it only in phase 11. */
+ * option CONFIG_ROBOLOBSTER_PINMAP_VERIFIED (default n). sdkconfig.uart (QEMU) and sdkconfig.wokwi
+ * (Wokwi) set it for emulation; sdkconfig.product may set it only in phase 11. */
 #ifdef CONFIG_ROBOLOBSTER_PINMAP_VERIFIED
 #define BOARD_PINMAP_VERIFIED 1
 #else

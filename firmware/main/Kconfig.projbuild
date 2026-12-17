@@ -9,8 +9,9 @@ menu "Robolobster"
             "unverified" in the hello caps and refuses move, advance and tension with
             NOT_CONFIGURED (protocol/SPEC.md §3.1).
 
-            sdkconfig.uart (QEMU) turns it on for emulation. sdkconfig.product may turn it on only
-            once phase 11 has applied the bench results to board_config.h.
+            sdkconfig.uart (QEMU) and sdkconfig.wokwi (Wokwi) turn it on for emulation.
+            sdkconfig.product may turn it on only once phase 11 has applied the bench results to
+            board_config.h.
 
     choice ROBOLOBSTER_TRANSPORT
         prompt "Protocol transport"

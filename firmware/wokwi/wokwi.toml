@@ -1,0 +1,14 @@
+# Wokwi project for the Robolobster firmware (README.md in this folder).
+# Build the firmware first, from firmware/:
+#   idf.py -B build-wokwi -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.product;sdkconfig.wokwi" build
+[wokwi]
+version = 1
+firmware = '../build-wokwi/flasher_args.json'
+elf = '../build-wokwi/robolobster.elf'
+# The firmware's serial port (the protocol) as an RFC2217 server: rfc2217://localhost:4000
+rfc2217ServerPort = 4000
+
+# One ULN2003 driver board + 28BYJ-48 per nip; in diagram.json as type "chip-uln2003-28byj48".
+[[chip]]
+name = 'uln2003-28byj48'
+binary = 'chips/uln2003-28byj48.chip.wasm'

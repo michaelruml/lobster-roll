@@ -75,3 +75,13 @@ So the macOS job was run on the Mac (macOS 26.1, Apple Silicon, Python 3.13 as t
 | test (macos-latest) | passed on the Mac: lint `ruff check .` (ruff 0.17.5) clean; hooks `python tools/check_hooks.py`, all 2 hooks in place; type checks `pyright` (1.1.414), 0 errors; tests `QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests`, 257 tests OK (5 skipped, 1 expected failure), 8 min 26 s. Includes the 7 new `lr_tests.test_check_hooks` tests |
 | test (ubuntu-latest) | passed on GitHub: lint, hooks (all 2 in place), pyright 0 errors, tests OK |
 | negpy | passed on GitHub |
+
+## 2026-12-17: test scratch clean-up after the phase 02 gate failure
+
+The runner's phase 02 check failed because the Mac's disk was full: DumbConvert's `tests/support.py` makes a
+`dumbconvert-tests-*` scratch folder (about 2.2 GB) on every full run and never removes it, and 31 of them had
+piled up. `tests/lr_tests/__init__.py` now removes `support.TMP` when the test process exits (upstream's file is unchanged).
+
+| Job | Result |
+|---|---|
+| test (macos-latest) | run on the Mac: `ruff check .` clean; `pyright` 0 errors; unittest 304 tests OK (5 skipped, 1 expected failure, all upstream); no scratch folder left afterwards |

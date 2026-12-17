@@ -12,4 +12,10 @@ the JSON Schemas for every message and golden message examples that both sides a
 `tests/lr_tests/test_protocol_schema.py` validates every golden line against the schemas (needs
 `jsonschema`, in `requirements-dev.txt`).
 
+The Python side is `lobster_roll/device/protocol.py`: a frozen dataclass per request, reply and
+event, `encode` / `decode` (device lines) / `decode_request` (host lines, for the simulator), the
+`ErrorCode` and `State` enums, and `is_compatible`. A `ProtocolError` carries the code and id the
+device answers a bad line with. A reply does not name its command, so `decode(line, expect=cmd)`
+takes the command it answers. `tests/lr_tests/test_protocol.py` round-trips every golden line through it.
+
 See also [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).

@@ -1,0 +1,1240 @@
+"""Roll scan: `RollJob`, the state machine that scans a roll frame by frame, and the folder it fills.
+
+    spec = RollSpec.from_settings("Roll_012", frames=36)    # format, pitch, strips, leader: Settings
+    job = RollJob(spec, device=lambda: manual.client, camera=lambda: manual.camera)
+    job.prompt.connect(panel.ask)          # a Prompt: the panel shows it, Continue calls job.answer()
+    job.start()                            # ARM -> LOAD -> per frame SETTLE, CAPTURE, SAVED, ADVANCE -> DONE
+    job.pause(); job.resume(); job.stop(); job.retake()
+
+States (`State`), each entered only from a slot that reacts to a signal: the device thread's result, the
+camera worker's `captured` / `error` / `controls_changed`, the user's answer to a prompt, or a button.
+Nothing blocks the GUI thread and nothing polls.
+
+- `ARM`: refuses to start without a connected, verified Robolobster and an open camera, or when a strip
+  plus its leader is too short to cross between the sections (`strip.check_strip`). Then it asks for the
+  O-ring, Insert and adapter check, asks for the leader when the strips need one (and warns when the
+  hand-over has little margin), takes one test still into `liveview/` and aborts with `NotRaw` if it is
+  not a RAW, before the film has moved at all; reads the exposure and sets it once (it is read back
+  before every shot), and `zero`s the Robolobster. Capture to the camera's memory is set by the camera
+  backend itself when it opens (NegPy's guard, kept in `gphoto_backend`).
+- `LOAD`: asks for the next strip ("Load the next strip, then click Continue."); the user feeds it in
+  leader first. The first move brings frame 1 to the gate: the way from the loading point to the gate
+  plus the leader plus half a frame (`strip.load_move_mm`), so every later frame position includes the
+  leader. A roll is one long strip or several cut strips of `frames_per_strip` frames each; after the
+  last frame of a strip the film is moved out (`strip.eject_move_mm`) and the job comes back here.
+- per frame: `SETTLE` (`settle_s`, 0.5-1 s, on the device clock; the exposure is read back and the
+  strategy looks at the live view after a move) -> `CAPTURE` -> `SAVED` (the RAW is on disk: only now
+  can the film move) -> `ADVANCE` (the strategy's distance) -> the next `SETTLE`.
+- `DONE` after the frame count the user set (default 36). There are no film sensors, so the end of the
+  film is never found by itself; `STOPPED` after Stop.
+- `PAUSE`: Pause waits for the step under way to end. `FAULT`: a lost link, a refused or cut-short move,
+  a camera error, a changed exposure, or a strategy verdict ("jam", "no film") pauses the job with a
+  message. Resume after a fault (or an app restart) runs `hello` again and asks the user to confirm
+  which frame is in the gate before the film moves.
+
+The folder (one roll for DumbConvert's `add_rolls`, frame order = file-name order):
+
+    <Output>/<YYYY-MM-DD>_<RollName>/<RollName>_F01.<raw> ...   the frames, nothing else at the top
+                                    superseded/                  retaken frames' earlier takes
+                                    liveview/                    the ARM test still
+                                    .roll.json                   the job's state (temp file, then rename)
+
+Device calls run on one thread of the job's own, in order; Stop runs at once on a short thread of its
+own. Results come back to the GUI thread as a queued signal, tagged with the step they belong to, so a
+late answer for a step the job has left is dropped.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import datetime as dt
+import json
+import logging
+import os
+import re
+import shutil
+import threading
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
+
+from lobster_roll import DEVICE_NAME, prefs
+from lobster_roll.advance import strategy as s
+from lobster_roll.advance.strip import (
+    StripCheck,
+    check_strip,
+    eject_move_mm,
+    leader_needed_mm,
+    load_move_mm,
+    strip_length_mm,
+)
+from lobster_roll.device import protocol as p
+from lobster_roll.device.client import (
+    DeviceCommandError,
+    DeviceDisconnectedError,
+    DeviceError,
+    DeviceRebootedError,
+    DeviceTimeoutError,
+    RobolobsterClient,
+)
+from lobster_roll.device.clock import Clock, RealClock
+
+__all__ = [
+    "DEFAULT_FRAMES",
+    "DEFAULT_SETTLE_S",
+    "LOCKED_CONTROLS",
+    "ROLL_DIR_KEY",
+    "ROLL_ACTIVE_KEY",
+    "SHORT_STRIP_WARNING",
+    "STATE_FILE",
+    "SUPERSEDED",
+    "LIVEVIEW",
+    "Prompt",
+    "PromptKind",
+    "ResumeOffer",
+    "RollJob",
+    "RollSpec",
+    "State",
+    "active_roll",
+    "default_roll_dir",
+    "frame_stem",
+    "is_camera_raw",
+    "load_state",
+    "next_roll_name",
+    "resumable_text",
+    "roll_dir",
+    "roll_folder_name",
+    "set_roll_dir",
+    "too_short_text",
+    "write_state",
+]
+
+log = logging.getLogger("lobster_roll.capture.roll_job")
+
+ROLL_DIR_KEY = "capture/roll_dir"        # the Output folder rolls are scanned into ("" or unset: the default)
+ROLL_ACTIVE_KEY = "capture/roll_active"  # the folder of the roll not finished yet, for Resume Roll at start
+STATE_FILE = ".roll.json"
+SUPERSEDED = "superseded"
+LIVEVIEW = "liveview"
+STATE_VERSION = 1
+
+DEFAULT_FRAMES = 36
+DEFAULT_SETTLE_S = 0.7                   # vibration dies down; the spec allows 0.5-1 s
+CORRECTION_CONFIDENCE = 0.5              # a detector's offset below this confidence is ignored
+CORRECTION_MIN_MM = 0.05                 # less than this is not worth a move
+FALLBACK_MAX_MOVE_MM = 200.0             # when the device has not said its own limit
+LOCKED_CONTROLS = ("shutter", "aperture", "iso")   # white balance only tints live view: not locked
+
+SHORT_STRIP_WARNING = "Short strip: the hand-over between the rollers has little margin."
+TOO_SHORT = "This strip is too short to cross between the rollers."
+NOT_READY = f"Connect the {DEVICE_NAME} first."
+NO_CAMERA = "Connect a camera first."
+UNVERIFIED = f"This {DEVICE_NAME} has not been set up yet, so it cannot scan a roll."
+NOT_RAW = ("The camera sent a JPEG or another non-RAW file. Set its image quality to RAW only "
+           "(not RAW + JPEG), then try again.")
+NO_END_YET = "Without film sensors the end of the film is not found yet, so the scan stops after {n} frames."
+
+
+class State(StrEnum):
+    IDLE = "IDLE"            # made, not started (or refused to start)
+    ARM = "ARM"
+    LOAD = "LOAD"
+    SETTLE = "SETTLE"
+    CAPTURE = "CAPTURE"
+    SAVED = "SAVED"
+    ADVANCE = "ADVANCE"
+    DONE = "DONE"
+    PAUSE = "PAUSE"
+    STOPPED = "STOPPED"
+    FAULT = "FAULT"
+
+
+RUNNING = (State.ARM, State.LOAD, State.SETTLE, State.CAPTURE, State.SAVED, State.ADVANCE)
+ENDED = (State.DONE, State.STOPPED)
+
+
+class PromptKind(StrEnum):
+    FILM_PARTS = "film-parts"   # the O-ring, Insert and adapter check, at ARM
+    LEADER = "leader"           # how much leader the strips need, and how long the one used is
+    LOAD = "load"               # load the next strip
+    POSITION = "position"       # after a fault or a restart: is this frame centred in the gate?
+
+
+@dataclass(frozen=True)
+class Prompt:
+    """A question the job waits on. The UI shows `text` (and `detail`) with a Continue button that calls
+    `job.answer()`; for `LEADER`, `answer(leader_mm)` with the leader used (`leader_mm` is the default)."""
+
+    kind: PromptKind
+    text: str
+    detail: str = ""
+    leader_needed_mm: float = 0.0
+    leader_mm: float = 0.0
+    frame: int = 0
+
+
+# --- Settings and names ---------------------------------------------------------------------------
+
+
+def default_roll_dir() -> Path:
+    return Path.home() / "Pictures" / "Lobster Roll"
+
+
+def roll_dir() -> Path:
+    """The Output folder Roll scan makes each roll's folder in (default `~/Pictures/Lobster Roll`)."""
+    try:
+        value = str(prefs.settings().value(ROLL_DIR_KEY, "", type=str) or "")
+    except Exception as e:  # noqa: BLE001 — a broken store must not stop a scan
+        log.warning("could not read %s: %s", ROLL_DIR_KEY, e)
+        value = ""
+    return Path(value).expanduser() if value else default_roll_dir()
+
+
+def set_roll_dir(path: Path | str | None) -> None:
+    prefs.settings().setValue(ROLL_DIR_KEY, "" if path is None else str(path))
+
+
+def active_roll() -> Path | None:
+    """The folder of the roll that was being scanned and has not ended, if any."""
+    try:
+        value = str(prefs.settings().value(ROLL_ACTIVE_KEY, "", type=str) or "")
+    except Exception as e:  # noqa: BLE001
+        log.warning("could not read %s: %s", ROLL_ACTIVE_KEY, e)
+        return None
+    return Path(value) if value else None
+
+
+def _set_active_roll(folder: Path | None) -> None:
+    try:
+        prefs.settings().setValue(ROLL_ACTIVE_KEY, "" if folder is None else str(folder))
+    except Exception as e:  # noqa: BLE001 — the scan goes on without the resume offer
+        log.warning("could not write %s: %s", ROLL_ACTIVE_KEY, e)
+
+
+_ROLL_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_Roll_(\d+)")
+
+
+def next_roll_name(output: Path | None = None) -> str:
+    """"Roll_001", or one more than the highest Roll_NNN already in the Output folder."""
+    folder = output or roll_dir()
+    taken = [int(m.group(1)) for f in (folder.iterdir() if folder.is_dir() else ()) if (m := _ROLL_NAME.match(f.name))]
+    return f"Roll_{max(taken, default=0) + 1:03d}"
+
+
+def roll_folder_name(name: str, day: dt.date | None = None) -> str:
+    """`2026-12-17_Roll_012`: the date first, so the Output folder lists rolls in scanning order."""
+    return f"{(day or dt.date.today()).isoformat()}_{name}"
+
+
+def frame_stem(name: str, frame: int, total: int) -> str:
+    """`Roll_012_F07`: zero-padded to at least two digits (three for a roll of 100 or more)."""
+    return f"{name}_F{frame:0{max(2, len(str(total)))}d}"
+
+
+def is_camera_raw(path: Path) -> bool:
+    """Whether `path` is a camera RAW DumbConvert opens (not a JPEG or a TIFF)."""
+    from dumbconvert.engine import CAMERA_RAW_EXTENSIONS  # NegPy's list; heavy, so only when needed
+
+    return path.suffix.lower() in CAMERA_RAW_EXTENSIONS
+
+
+def too_short_text(strip_mm: float) -> str:
+    return f"{TOO_SHORT} Add a leader of at least {leader_needed_mm(strip_mm):g} mm."
+
+
+def resumable_text(name: str, frame: int) -> str:
+    return f"{name} can be resumed at frame {frame}."
+
+
+# --- The roll and its saved state -----------------------------------------------------------------
+
+
+@dataclass
+class RollSpec:
+    """What to scan: the roll's name, how many frames, the strips, and how the film moves."""
+
+    name: str
+    frames: int = DEFAULT_FRAMES
+    frames_per_strip: int = 6
+    pitch_mm: float = 38.0
+    preset: str = s.DEFAULT_PRESET
+    strategy: str = s.FIXED
+    leader_mm: float = s.DEFAULT_LEADER_MM
+    output: str = ""                     # the Output folder ("" : `roll_dir()`)
+
+    @classmethod
+    def from_settings(cls, name: str, frames: int = DEFAULT_FRAMES, output: Path | None = None) -> RollSpec:
+        """The roll as Settings › Frame advance has it now: format, distance, frames per strip, leader."""
+        preset = s.selected_preset()
+        return cls(name=name, frames=frames, frames_per_strip=s.preset_frames_per_strip(preset),
+                   pitch_mm=s.preset_pitch_mm(preset), preset=preset, strategy=s.selected_strategy(),
+                   leader_mm=s.leader_mm(), output=str(output or roll_dir()))
+
+    def strips(self) -> list[int]:
+        """Frames on each strip, in order: full strips, then what is left over."""
+        if self.frames < 1 or self.frames_per_strip < 1:
+            raise ValueError(f"a roll needs frames: {self.frames} on strips of {self.frames_per_strip}")
+        full, rest = divmod(self.frames, self.frames_per_strip)
+        return [self.frames_per_strip] * full + ([rest] if rest else [])
+
+    def strip_of(self, frame: int) -> tuple[int, int, int]:
+        """(strip index from 0, frame on that strip from 1, frames on that strip) for roll frame `frame`."""
+        index, in_strip = divmod(frame - 1, self.frames_per_strip)
+        return index, in_strip + 1, self.strips()[index]
+
+    def leader_for(self, frames_on_strip: int, leader_mm: float | None = None) -> float:
+        """The leader in front of a strip: none when the strip is long enough without one."""
+        if leader_needed_mm(strip_length_mm(frames_on_strip, self.pitch_mm)) == 0:
+            return 0.0
+        return self.leader_mm if leader_mm is None else leader_mm
+
+    def make_strategy(self) -> s.AdvanceStrategy:
+        return s.FrameDetection(self.pitch_mm) if self.strategy == s.DETECT else s.FixedIncrement(self.pitch_mm)
+
+
+@dataclass
+class RollState:
+    """`.roll.json`: the spec and how far the scan got."""
+
+    spec: RollSpec
+    folder: str
+    state: str = State.IDLE
+    saved: list[str] = field(default_factory=list)       # frame files, in frame order
+    superseded: list[str] = field(default_factory=list)  # relative to the folder
+    gate_frame: int = 0                                  # the frame in the gate (0: none, or unknown)
+    exposure: dict[str, str] = field(default_factory=dict)
+    raw_suffix: str = ""
+    message: str = ""
+    version: int = STATE_VERSION
+    updated: str = ""
+
+    @property
+    def next_frame(self) -> int:
+        return len(self.saved) + 1
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self), indent=2, ensure_ascii=False)
+
+    @classmethod
+    def from_json(cls, text: str) -> RollState:
+        data = json.loads(text)
+        spec = RollSpec(**data.pop("spec"))
+        known = {f for f in cls.__dataclass_fields__ if f != "spec"}
+        return cls(spec=spec, **{k: v for k, v in data.items() if k in known})
+
+
+def write_state(folder: Path, state: RollState) -> None:
+    """Write `.roll.json` atomically: a temp file in the same folder, then a rename over the old one."""
+    state.updated = dt.datetime.now().isoformat(timespec="seconds")
+    path = folder / STATE_FILE
+    tmp = folder / f"{STATE_FILE}.tmp"
+    tmp.write_text(state.to_json(), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_state(folder: Path) -> RollState | None:
+    try:
+        return RollState.from_json((folder / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError, KeyError) as e:
+        log.info("no roll state in %s: %s", folder, e)
+        return None
+
+
+def _resumable(state: RollState | None) -> bool:
+    return state is not None and state.state not in (State.IDLE, State.ARM, *ENDED)
+
+
+def _camera_open(camera: Any) -> bool:
+    """A camera worker with its thread running and a body open."""
+    return (camera is not None and getattr(camera, "thread_running", True)
+            and getattr(camera, "camera", True) is not None)
+
+
+def _unique_folder(output: Path, name: str) -> Path:
+    base = output / roll_folder_name(name)
+    folder, n = base, 1
+    while folder.exists():
+        n += 1
+        folder = base.with_name(f"{base.name}-{n}")
+    return folder
+
+
+# --- The job --------------------------------------------------------------------------------------
+
+
+DeviceSource = Callable[[], RobolobsterClient | None]
+CameraSource = Callable[[], Any]        # a CameraWorker (captured, error, controls_changed, live_frame)
+FrameCheck = Callable[[Any, Any], "s.Correction | None"]
+
+
+class RollJob(QObject):
+    """Scans one roll; see the module doc. Lives in the GUI thread.
+
+    `device` and `camera` give the Robolobster client and the `CameraWorker` when asked (Manual mode
+    owns both). `strategy` defaults to the spec's; `frame_check(before, after)` compares the live view
+    before and after each move (the "image did not move" check) and returns a `Correction` whose verdict
+    pauses the job. `clock` is the device's unless given; `settle_s` is how long the film rests.
+    """
+
+    state_changed = Signal(str)
+    message = Signal(str)                 # a status-bar sentence: "Scanning frame 12 of 36…"
+    warning = Signal(str)                 # the short-strip warning
+    prompt = Signal(object)               # a Prompt; the job waits for answer()
+    progress = Signal(int, int)           # frames saved, frames in the roll
+    frame_saved = Signal(int, Path)
+    refused = Signal(str)                 # did not start, or aborted at ARM before the film moved
+    faulted = Signal(str)
+    finished = Signal(Path, str)          # DONE: the folder and the roll's name
+    stopped = Signal(Path, int)           # STOPPED: the folder and how many frames it holds
+
+    _device_result = Signal(int, str, object)   # (step, what, result or DeviceError), from the device thread
+
+    def __init__(
+        self,
+        spec: RollSpec,
+        *,
+        device: DeviceSource,
+        camera: CameraSource,
+        strategy: s.AdvanceStrategy | None = None,
+        frame_check: FrameCheck | None = None,
+        clock: Clock | None = None,
+        settle_s: float | None = None,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.spec = spec
+        self._device = device
+        self._camera_source = camera
+        self.strategy = strategy or spec.make_strategy()
+        self.frame_check = frame_check
+        self._clock = clock
+        self.settle_s = DEFAULT_SETTLE_S if settle_s is None else settle_s
+        self.state = State.IDLE
+        self.folder: Path | None = None
+        self.roll = RollState(spec, "")
+        self.pending_prompt: Prompt | None = None
+        self.last_message = ""
+
+        self._step = 0                    # bumped on every state change: results of older steps are dropped
+        self._camera: Any = None
+        self._executor: concurrent.futures.ThreadPoolExecutor | None = None
+        self._created_folder = False
+        self._strip_leader = 0.0          # the leader in front of the strip in the gate
+        self._resume_to: Callable[[], None] | None = None   # where a plain Pause carries on
+        self._needs_position = False      # after a fault or a restart: hello, then confirm the frame
+        self._pause_requested = False
+        self._stop_requested = False
+        self._retake_requested = False
+        self._moving = False
+        self._target = 0                  # the frame a move under way brings to the gate (0: none)
+        self._capturing: Path | None = None   # the stem awaited from the camera
+        self._capture_test = False
+        self._readback: dict[str, str] | None = None
+        self._settled = False
+        self._awaiting_controls = False
+        self._locking = False
+        self._after_move = False          # the coming SETTLE follows an ADVANCE: let the strategy look
+        self._corrected = False
+        self._said_detection = False
+        self._live_before: Any = None
+        self._live: Any = None
+
+        self._device_result.connect(self._on_device_result)
+
+    # --- What the UI calls ------------------------------------------------------------------------
+
+    @property
+    def frames_saved(self) -> int:
+        return len(self.roll.saved)
+
+    @property
+    def running(self) -> bool:
+        return self.state in RUNNING
+
+    @classmethod
+    def restore(cls, folder: Path, **kwargs) -> RollJob:
+        """The job saved in `folder/.roll.json` (after an app restart), paused: `resume()` carries on."""
+        state = load_state(folder)
+        if state is None:
+            raise FileNotFoundError(f"no roll state in {folder}")
+        job = cls(state.spec, **kwargs)
+        job.folder = Path(folder)
+        job.roll = state
+        job.roll.folder = str(folder)
+        job._needs_position = True
+        job.state = State.PAUSE
+        return job
+
+    def start(self) -> None:
+        """ARM: check everything, ask, test, lock and zero; then LOAD the first strip."""
+        if self.state != State.IDLE:
+            return
+        self._enter(State.ARM)
+        client = self._client()
+        camera = self._camera_source()
+        problem = (NOT_READY if client is None or not client.ready
+                   else UNVERIFIED if client.unverified
+                   else NO_CAMERA if not _camera_open(camera)
+                   else self._strip_problem(self.spec.leader_mm))
+        if problem:
+            self._refuse(problem)
+            return
+        self._attach_camera(camera)
+        output = Path(self.spec.output) if self.spec.output else roll_dir()
+        folder = _unique_folder(output, self.spec.name)
+        try:
+            folder.mkdir(parents=True)
+            (folder / SUPERSEDED).mkdir()
+            (folder / LIVEVIEW).mkdir()
+        except OSError as e:
+            self._refuse(f"Could not make the roll's folder {folder}: {e.strerror or e}.")
+            return
+        self.folder, self._created_folder = folder, True
+        self.roll = RollState(self.spec, str(folder), state=State.ARM)
+        self._save()
+        if self.spec.strategy == s.DETECT or isinstance(self.strategy, s.FrameDetection):
+            self._say(f"{s.DETECTION_PENDING} {NO_END_YET.format(n=self.spec.frames)}")
+            self._said_detection = True
+        self._ask(Prompt(PromptKind.FILM_PARTS, s.FILM_PARTS_CHECK))
+
+    def answer(self, leader_mm: float | None = None) -> None:
+        """Continue: the user answered the prompt shown (with the leader used, for a leader prompt)."""
+        prompt, self.pending_prompt = self.pending_prompt, None
+        if prompt is None:
+            return
+        if prompt.kind == PromptKind.FILM_PARTS:
+            self._after_film_parts()
+        elif prompt.kind == PromptKind.LEADER:
+            self._after_leader(prompt.leader_mm if leader_mm is None else leader_mm)
+        elif prompt.kind == PromptKind.LOAD:
+            self._after_load(leader_mm)
+        elif prompt.kind == PromptKind.POSITION:
+            self._after_position()
+
+    def cancel(self) -> None:
+        """The prompt was dismissed: at ARM nothing has moved, so the job ends there; later it stops."""
+        if self.state == State.ARM:
+            self.pending_prompt = None
+            self._refuse("Roll scan cancelled.")
+        else:
+            self.stop()
+
+    def pause(self) -> None:
+        """Pause once the step under way ends (a move or a capture is never cut short). A prompt
+        already waits for the user, so there is nothing to pause then."""
+        if self.state not in RUNNING or self.state == State.ARM or self.pending_prompt is not None:
+            return
+        if self.state == State.SETTLE:
+            self._pause(self._continue_at_settle)
+        else:
+            self._pause_requested = True
+
+    def resume(self) -> None:
+        """Carry on after Pause; after a fault or a restart run hello again and confirm the frame first."""
+        if self.state not in (State.PAUSE, State.FAULT):
+            return
+        self._pause_requested = False
+        if self.state == State.FAULT or self._needs_position:
+            self._needs_position = True
+            camera = self._camera_source()
+            if not _camera_open(camera):
+                self._fault(NO_CAMERA)
+                return
+            self._attach_camera(camera)
+            self._step += 1                 # whatever was under way when it stopped is void
+            self._say(f"Connecting to the {DEVICE_NAME}…")
+            self._run("hello", lambda c: c.connect())
+            return
+        go, self._resume_to = self._resume_to, None
+        if go is None:
+            go = self._continue_at_settle
+        go()
+
+    def stop(self) -> None:
+        """Stop the scan. A move is stopped at once; a capture under way is waited for (it is a frame)."""
+        if self.state in (*ENDED, State.IDLE):
+            return
+        if self.state == State.ARM:
+            self._refuse("Roll scan cancelled.")
+            return
+        self._stop_requested = True
+        self.pending_prompt = None
+        if self._moving:
+            client = self._client()
+            if client is not None:
+                def job():
+                    try:
+                        client.stop()
+                    except DeviceError as e:
+                        log.info("stop: %s", e)
+                threading.Thread(target=job, name="roll-stop", daemon=True).start()
+            return
+        if self._capturing is not None:
+            return
+        self._finish_stopped()
+
+    def retake(self) -> bool:
+        """Take the frame in the gate again, before the film moves on. False when the film has moved."""
+        k = self.frames_saved
+        in_gate = k >= 1 and self.roll.gate_frame == k
+        if self.state == State.PAUSE and in_gate and not self._needs_position:
+            self._supersede(k)
+            self._capture(k, then_pause=True)
+            return True
+        if self.state in (State.CAPTURE, State.SAVED) or (self.state == State.SETTLE and in_gate):
+            self._retake_requested = True
+            return True
+        self._say("Retake works on the frame in the gate, before the film moves on. "
+                  "For an earlier frame, move the film back and use Capture Frame.")
+        return False
+
+    def shutdown(self) -> None:
+        """End the device thread (the app is closing); the saved state stays for Resume Roll."""
+        self._step += 1
+        self._detach_camera()
+        if self._executor is not None:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._executor = None
+
+    # --- ARM --------------------------------------------------------------------------------------
+
+    def _strip_problem(self, leader_mm: float) -> str:
+        for frames in sorted(set(self.spec.strips())):
+            strip = strip_length_mm(frames, self.spec.pitch_mm)
+            if check_strip(strip, self.spec.leader_for(frames, leader_mm)) == StripCheck.REFUSED:
+                return too_short_text(strip)
+        return ""
+
+    def _strip_short(self, leader_mm: float) -> bool:
+        return any(check_strip(strip_length_mm(f, self.spec.pitch_mm), self.spec.leader_for(f, leader_mm))
+                   == StripCheck.SHORT for f in set(self.spec.strips()))
+
+    def _leader_needed(self) -> float:
+        return max(leader_needed_mm(strip_length_mm(f, self.spec.pitch_mm)) for f in self.spec.strips())
+
+    def _after_film_parts(self) -> None:
+        needed = self._leader_needed()
+        if needed > 0:
+            detail = SHORT_STRIP_WARNING if self._strip_short(self.spec.leader_mm) else ""
+            self._ask(Prompt(PromptKind.LEADER, f"Add a leader of at least {needed:g} mm.",
+                             "How long is the leader you spliced on?" + (f" {detail}" if detail else ""),
+                             leader_needed_mm=needed, leader_mm=self.spec.leader_mm))
+        else:
+            self._test_still()
+
+    def _after_leader(self, leader_mm: float) -> None:
+        leader_mm = max(s.LEADER_MIN_MM, min(s.LEADER_MAX_MM, float(leader_mm)))
+        problem = self._strip_problem(leader_mm)
+        if problem:
+            self._refuse(problem)
+            return
+        self.spec.leader_mm = leader_mm
+        if self._strip_short(leader_mm):
+            self.warning.emit(SHORT_STRIP_WARNING)
+            self._say(SHORT_STRIP_WARNING)
+        self._save()
+        self._test_still()
+
+    def _test_still(self) -> None:
+        assert self.folder is not None
+        self._say("Taking a test picture…")
+        self._capture_test = True
+        self._capturing = self.folder / LIVEVIEW / "test"
+        self._camera.capture(self.folder / LIVEVIEW, "test")
+
+    def _after_test_still(self, path: Path) -> None:
+        if not is_camera_raw(path):
+            self._refuse(f"{NOT_RAW} ({path.suffix.lstrip('.').upper() or 'no suffix'})")
+            return
+        self.roll.raw_suffix = path.suffix
+        self._locking = True
+        self._awaiting_controls = True
+        self._camera.refresh_controls()
+
+    def _lock_exposure(self, controls: dict) -> None:
+        """Set the exposure once, as it is now; it is read back before every shot."""
+        self._locking = False
+        locked: dict[str, str] = {}
+        for name in LOCKED_CONTROLS:
+            c = controls.get(name)
+            if c is not None and c.available and c.value:
+                locked[name] = c.value
+                if c.writable:
+                    self._camera.set_control(name, c.value)
+        self.roll.exposure = locked
+        self._save()
+        self._run("zero", lambda c: c.zero())
+
+    # --- LOAD and the frames ----------------------------------------------------------------------
+
+    def _at_strip_start(self) -> bool:
+        k = self.roll.next_frame
+        return k <= self.spec.frames and self.spec.strip_of(k)[1] == 1 and self.roll.gate_frame != k
+
+    def _load(self) -> None:
+        self._enter(State.LOAD)
+        index, _, frames = self.spec.strip_of(self.roll.next_frame)
+        first = index == 0 and not self.roll.saved
+        text = ("Load the first strip, leader first, then click Continue." if first
+                else "Load the next strip, then click Continue.")
+        leader = self.spec.leader_for(frames)
+        detail = f"Strip {index + 1} of {len(self.spec.strips())}: {frames} frame{'s' if frames != 1 else ''}"
+        detail += f", with {leader:g} mm of leader in front." if leader else "."
+        self._save()
+        self._ask(Prompt(PromptKind.LOAD, text, detail, leader_mm=leader, frame=self.roll.next_frame))
+
+    def _after_load(self, leader_mm: float | None) -> None:
+        _, _, frames = self.spec.strip_of(self.roll.next_frame)
+        leader = self.spec.leader_for(frames, leader_mm)
+        strip = strip_length_mm(frames, self.spec.pitch_mm)
+        if check_strip(strip, leader) == StripCheck.REFUSED:
+            self._say(too_short_text(strip))
+            self._load()
+            return
+        self._strip_leader = leader
+        self._say("Bringing the first frame to the gate…")
+        move = load_move_mm(leader, self.spec.pitch_mm)
+        self._moving_to(self.roll.next_frame)
+        self._run("load", lambda c: (c.zero(), self._move(c, move))[1], moving=True)
+
+    def _continue_at_settle(self) -> None:
+        self._settle()
+
+    def _settle(self) -> None:
+        if self._interrupted(self._continue_at_settle):
+            return
+        self._enter(State.SETTLE)
+        k = self.roll.gate_frame
+        self._say(f"Scanning frame {k} of {self.spec.frames}…")
+        self._settled = False
+        self._readback = None
+        self._awaiting_controls = True
+        self._camera.refresh_controls()
+        clock = self._clock_now()
+        settle = self.settle_s
+        self._run("settle", lambda c: clock.sleep(settle), needs_device=False)
+
+    def _settle_part_done(self) -> None:
+        if self.state != State.SETTLE or not self._settled or self._readback is None:
+            return
+        changed = {n: (self._readback.get(n), v) for n, v in self.roll.exposure.items() if self._readback.get(n) != v}
+        if changed:
+            what = ", ".join(f"{n} {now or 'unknown'} (was {was})" for n, (now, was) in changed.items())
+            self._fault(f"The camera's exposure changed: {what}. Set it back, then click Resume.")
+            return
+        if self._after_move and not self._check_move():
+            return
+        self._after_move = False
+        self._capture(self.roll.gate_frame)
+
+    def _check_move(self) -> bool:
+        """What the live view says after a move: a jam or no film pauses; an offset is corrected once."""
+        corrections = []
+        if self.frame_check is not None:
+            corrections.append(self.frame_check(self._live_before, self._live))
+        corrections.append(self.strategy.after_move(self._live))
+        for c in corrections:
+            if c is None:
+                continue
+            if c.verdict in (s.Verdict.JAM, s.Verdict.NO_FILM):
+                default = ("The image did not move: the film may be jammed or slipping." if c.verdict == s.Verdict.JAM
+                           else "The gate is empty: the film has run out or was not loaded.")
+                self._fault(f"{c.reason or default} Check the film, then click Resume.")
+                return False
+            if (c.offset_mm is not None and not self._corrected and c.confidence >= CORRECTION_CONFIDENCE
+                    and abs(c.offset_mm) >= CORRECTION_MIN_MM):
+                self._corrected = True
+                mm = c.offset_mm
+                self._enter(State.ADVANCE)
+                self._moving_to(self.roll.gate_frame)
+                self._run("advance", lambda cl, mm=mm: self._move(cl, mm), moving=True)
+                return False
+            if c.reason and not self._said_detection:
+                self._said_detection = True
+                self._say(f"{c.reason} {NO_END_YET.format(n=self.spec.frames)}")
+        return True
+
+    def _capture(self, k: int, then_pause: bool = False) -> None:
+        assert self.folder is not None
+        self._enter(State.CAPTURE)
+        if then_pause:
+            self._pause_requested = True
+        stem = frame_stem(self.spec.name, k, self.spec.frames)
+        self._capturing = self.folder / stem
+        self._camera.capture(self.folder, stem)
+
+    def _saved(self, path: Path) -> None:
+        k = self.roll.gate_frame
+        self._enter(State.SAVED)
+        if not path.is_file():
+            self._fault(f"{path.name} is not on disk. Check the Output folder, then click Resume.")
+            return
+        name = path.name
+        if k <= self.frames_saved:            # a retake: same frame, same name
+            self.roll.saved[k - 1] = name
+        else:
+            self.roll.saved.append(name)
+        self._save()
+        self.frame_saved.emit(k, path)
+        self.progress.emit(self.frames_saved, self.spec.frames)
+        if self.state != State.SAVED:          # a slot of those signals stopped the job already
+            return
+        if self._stop_requested:
+            self._finish_stopped()
+            return
+        if self._retake_requested:
+            self._retake_requested = False
+            self._supersede(k)
+            self._capture(k)
+            return
+        if self._interrupted(self._advance):
+            return
+        self._advance()
+
+    def _advance(self) -> None:
+        k = self.roll.gate_frame
+        _, in_strip, frames = self.spec.strip_of(k)
+        if k >= self.spec.frames or in_strip >= frames:
+            self._enter(State.ADVANCE)
+            last = k >= self.spec.frames
+            self._say("Moving the strip out…")
+            move = eject_move_mm(in_strip, frames, self.spec.pitch_mm)
+            self._moving_to(0)
+            self._run("done" if last else "eject", lambda c: self._move(c, move), moving=True)
+            return
+        self._enter(State.ADVANCE)
+        context = s.AdvanceContext(frame=k + 1, frame_in_strip=in_strip + 1, frames_per_strip=frames,
+                                   leader_mm=self._strip_leader)
+        mm = self.strategy.next_move_mm(context)
+        self._live_before = self._live
+        self._corrected = False
+        self._moving_to(k + 1)
+        self._run("advance", lambda c: self._move(c, mm), moving=True)
+
+    # --- Results from the device thread -----------------------------------------------------------
+
+    def _on_device_result(self, step: int, what: str, result: object) -> None:
+        if step != self._step:
+            log.debug("dropped a late %s result: %r", what, result)
+            return
+        self._moving = False
+        if isinstance(result, BaseException):
+            if self._stop_requested:
+                self._finish_stopped()
+            elif self.state == State.ARM:
+                self._refuse(self._device_text(result))
+            else:
+                self._fault(self._device_text(result))
+            return
+        if isinstance(result, p.StoppedEvent):
+            if self._stop_requested:
+                self._finish_stopped()
+            else:
+                why = result.reason.replace("_", " ")
+                self._fault(f"The film stopped before the end of the move ({why}). Check the film, then click Resume.")
+            return
+        if what in ("load", "advance", "eject", "done"):
+            self.roll.gate_frame = self._target    # the move ended where it was meant to: that frame is in the gate
+        if self._stop_requested:
+            self._finish_stopped()
+            return
+        if what == "zero":                      # ARM's last step
+            _set_active_roll(self.folder)
+            self._load()
+        elif what == "load":
+            self._after_move = False
+            self._save()
+            self._settle()
+        elif what == "advance":
+            self._after_move = not self._corrected   # a correction is looked at once, not again
+            self._save()
+            self._settle()
+        elif what == "eject":
+            self._save()
+            if self._interrupted(self._load):
+                return
+            self._load()
+        elif what == "done":
+            self._finish_done()
+        elif what == "settle":
+            self._settled = True
+            self._settle_part_done()
+        elif what == "hello":
+            self._after_hello(result)
+
+    def _after_hello(self, hello: object) -> None:
+        client = self._client()
+        if client is not None and client.unverified:
+            self._fault(UNVERIFIED)
+            return
+        if self._at_strip_start():
+            self._needs_position = False
+            self._load()
+            return
+        # The frame the film stood at, or (lost mid-move) the next one to scan.
+        k = self.roll.gate_frame if self.roll.gate_frame else self.roll.next_frame
+        k = max(1, min(k, self.spec.frames))
+        self.roll.gate_frame = k
+        self._ask(Prompt(PromptKind.POSITION, f"Check that frame {k} is centred in the gate, then click Continue.",
+                         "Move the film with the arrows on the Manual panel if it is not.", frame=k))
+
+    def _after_position(self) -> None:
+        self._needs_position = False
+        k = self.roll.gate_frame
+        if k <= self.frames_saved:        # that frame is already on disk: the film moves on from it
+            self._save()
+            self._advance()
+        else:
+            self._settle()
+
+    def _moving_to(self, frame: int) -> None:
+        """A move starts: until it ends the film's position is unknown (saved as gate_frame 0)."""
+        self._target = frame
+        self.roll.gate_frame = 0
+        self._save()
+
+    # --- The camera -------------------------------------------------------------------------------
+
+    def _attach_camera(self, camera: Any) -> None:
+        if camera is self._camera:
+            return
+        self._detach_camera()
+        self._camera = camera
+        camera.captured.connect(self._on_captured)
+        camera.error.connect(self._on_camera_error)
+        camera.controls_changed.connect(self._on_controls)
+        if hasattr(camera, "live_frame"):
+            camera.live_frame.connect(self._on_live_frame)
+
+    def _detach_camera(self) -> None:
+        camera, self._camera = self._camera, None
+        if camera is None:
+            return
+        for signal, slot in ((camera.captured, self._on_captured), (camera.error, self._on_camera_error),
+                             (camera.controls_changed, self._on_controls)):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        if hasattr(camera, "live_frame"):
+            try:
+                camera.live_frame.disconnect(self._on_live_frame)
+            except (RuntimeError, TypeError):
+                pass
+
+    def _on_live_frame(self, image: Any) -> None:
+        self._live = image
+
+    def _on_captured(self, path: Path) -> None:
+        awaited = self._capturing
+        if awaited is None or Path(path).parent != awaited.parent or Path(path).stem != awaited.name:
+            return                                  # Manual mode's Capture Frame, not ours
+        self._capturing = None
+        if self._capture_test:
+            self._capture_test = False
+            self._after_test_still(Path(path))
+            return
+        self._saved(Path(path))
+
+    def _on_camera_error(self, text: str) -> None:
+        if self._capturing is None and not self._awaiting_controls:
+            return
+        self._capturing = None
+        self._awaiting_controls = False
+        if self._capture_test or self.state == State.ARM:
+            self._capture_test = False
+            self._refuse(text)
+        elif self._stop_requested:
+            self._finish_stopped()
+        else:
+            self._fault(f"{text} The scan is paused; click Resume to take the frame again.")
+
+    def _on_controls(self, controls: dict) -> None:
+        if not self._awaiting_controls:
+            return
+        self._awaiting_controls = False
+        if self._locking:
+            self._lock_exposure(controls)
+            return
+        self._readback = {n: c.value for n, c in controls.items() if n in LOCKED_CONTROLS and c.available}
+        self._settle_part_done()
+
+    # --- Retakes ----------------------------------------------------------------------------------
+
+    def _supersede(self, k: int) -> None:
+        """Move frame k's file into superseded/ as `<stem>_take<N>`, so the folder keeps one per frame."""
+        assert self.folder is not None
+        name = self.roll.saved[k - 1]
+        src = self.folder / name
+        stem, suffix = Path(name).stem, Path(name).suffix
+        n = 1
+        while (dst := self.folder / SUPERSEDED / f"{stem}_take{n}{suffix}").exists():
+            n += 1
+        try:
+            dst.parent.mkdir(exist_ok=True)
+            shutil.move(src, dst)
+        except OSError as e:
+            log.warning("could not move %s aside: %s", src, e)
+            return
+        self.roll.superseded.append(f"{SUPERSEDED}/{dst.name}")
+        self._save()
+        self._say(f"Retaking frame {k}: the earlier take is in {SUPERSEDED}.")
+
+    # --- Ends -------------------------------------------------------------------------------------
+
+    def _interrupted(self, carry_on: Callable[[], None]) -> bool:
+        if self._stop_requested:
+            self._finish_stopped()
+            return True
+        if self._pause_requested:
+            self._pause(carry_on)
+            return True
+        return False
+
+    def _pause(self, carry_on: Callable[[], None] | None) -> None:
+        self._pause_requested = False
+        self._resume_to = carry_on
+        self.pending_prompt = None
+        self._enter(State.PAUSE)
+        self._save()
+        self._say(f"Paused at frame {max(1, self.roll.gate_frame or self.roll.next_frame)} of "
+                  f"{self.spec.frames}. Click Resume to carry on.")
+
+    def _fault(self, text: str) -> None:
+        log.warning("roll %s: %s", self.spec.name, text)
+        self._capturing = None
+        self._awaiting_controls = False
+        self.pending_prompt = None
+        self._enter(State.FAULT)
+        self.roll.message = text
+        self._save()
+        self._say(text)
+        self.faulted.emit(text)
+
+    def _refuse(self, text: str) -> None:
+        """Back to IDLE before the film has moved; a folder made for this attempt is removed again."""
+        self._capturing = None
+        self._capture_test = False
+        self._awaiting_controls = False
+        self.pending_prompt = None
+        if self._created_folder and self.folder is not None and not self.roll.saved:
+            shutil.rmtree(self.folder, ignore_errors=True)
+            self.folder = None
+            self._created_folder = False
+        self._detach_camera()
+        self._enter(State.IDLE)
+        self._say(text)
+        self.refused.emit(text)
+
+    def _finish_done(self) -> None:
+        assert self.folder is not None
+        self._enter(State.DONE)
+        self._save()
+        _set_active_roll(None)
+        n = self.frames_saved
+        self._say(f"Roll scanned: {n} frame{'s' if n != 1 else ''}.")
+        self._close()
+        self.finished.emit(self.folder, self.spec.name)
+
+    def _finish_stopped(self) -> None:
+        self._stop_requested = False
+        self._enter(State.STOPPED)
+        self._save()
+        _set_active_roll(None)
+        n = self.frames_saved
+        self._say(f"Roll scan stopped after {n} frame{'s' if n != 1 else ''}.")
+        self._close()
+        if self.folder is not None:
+            self.stopped.emit(self.folder, n)
+
+    def _close(self) -> None:
+        self._detach_camera()
+        if self._executor is not None:
+            self._executor.shutdown(wait=False)
+            self._executor = None
+
+    # --- Plumbing ---------------------------------------------------------------------------------
+
+    def _enter(self, state: State, quiet: bool = False) -> None:
+        self._step += 1
+        changed = state != self.state
+        self.state = state
+        self.roll.state = state
+        if changed and not quiet:
+            self.state_changed.emit(str(state))
+
+    def _ask(self, prompt: Prompt) -> None:
+        self.pending_prompt = prompt
+        self._say(prompt.text)
+        self.prompt.emit(prompt)
+
+    def _say(self, text: str) -> None:
+        self.last_message = text
+        self.message.emit(text)
+
+    def _save(self) -> None:
+        if self.folder is None:
+            return
+        try:
+            write_state(self.folder, self.roll)
+        except OSError as e:
+            log.warning("could not write %s in %s: %s", STATE_FILE, self.folder, e)
+
+    def _client(self) -> RobolobsterClient | None:
+        try:
+            return self._device()
+        except Exception as e:  # noqa: BLE001 — a provider that fails is "no device"
+            log.info("no %s: %s", DEVICE_NAME, e)
+            return None
+
+    def _clock_now(self) -> Clock:
+        if self._clock is not None:
+            return self._clock
+        client = self._client()
+        return client.clock if client is not None else RealClock()
+
+    def _run(self, what: str, fn: Callable[[RobolobsterClient], object], *, moving: bool = False,
+             needs_device: bool = True) -> None:
+        """Run `fn(client)` on the job's device thread; its result comes back to `_on_device_result`."""
+        step = self._step
+        client = self._client()
+        if needs_device and client is None:
+            self._device_result.emit(step, what, DeviceDisconnectedError("not connected"))
+            return
+        if self._executor is None:
+            self._executor = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="roll-job")
+            app = QCoreApplication.instance()
+            if app is not None:
+                app.aboutToQuit.connect(self.shutdown)
+        self._moving = moving
+
+        def job():
+            try:
+                result: object = fn(client)  # type: ignore[arg-type]
+            except DeviceError as e:
+                result = e
+            except Exception as e:  # noqa: BLE001 — the device thread must survive any one failed step
+                log.exception("roll job step %s failed", what)
+                result = DeviceError(str(e))
+            try:
+                self._device_result.emit(step, what, result)
+            except RuntimeError:              # the job was deleted with its window
+                pass
+        self._executor.submit(job)
+
+    @staticmethod
+    def _move(client: RobolobsterClient, mm: float) -> p.DoneEvent | p.StoppedEvent:
+        """Move `mm`, in pieces no longer than the device takes at once. Blocks until the film stops."""
+        limits = client.limits
+        cap = float(limits.max_move_mm) if limits is not None else FALLBACK_MAX_MOVE_MM
+        left = mm
+        end: p.DoneEvent | p.StoppedEvent | None = None
+        while abs(left) > 1e-6:
+            piece = max(-cap, min(cap, left))
+            end = client.move_mm(piece).wait()
+            if isinstance(end, p.StoppedEvent):
+                return end
+            left -= piece
+        assert end is not None
+        return end
+
+    @staticmethod
+    def _device_text(e: BaseException) -> str:
+        if isinstance(e, DeviceDisconnectedError):
+            return f"The {DEVICE_NAME} disconnected. Plug it in again, then click Resume."
+        if isinstance(e, DeviceRebootedError):
+            return f"The {DEVICE_NAME} restarted. Click Resume, then check which frame is in the gate."
+        if isinstance(e, DeviceTimeoutError):
+            return f"The {DEVICE_NAME} stopped answering. Click Resume to connect again."
+        if isinstance(e, DeviceCommandError):
+            from lobster_roll.capture.manual import refusal_text
+
+            return refusal_text(e)
+        return f"Something went wrong talking to the {DEVICE_NAME} ({e}). Click Resume to try again."
+
+
+# --- Resume Roll at start -------------------------------------------------------------------------
+
+
+class ResumeOffer(QObject):
+    """At start, after DumbConvert's own `offer_restore()` has returned: if a roll was left unfinished,
+    say "Roll_012 can be resumed at frame 14." in the status bar and show Resume Roll on the Capture page.
+    No dialog: the restore question may just have been asked.
+
+    A click connects Manual mode if needed, restores the job from `.roll.json` and resumes it; `resumed`
+    hands the job to whoever shows its progress.
+    """
+
+    resumed = Signal(object)          # the RollJob
+    RETRY_MS = 250                    # while a dialog (offer_restore's) is still open
+
+    def __init__(self, page: Any, main_window: Any, manual: Any, *, job_kwargs: dict | None = None) -> None:
+        super().__init__(page)
+        self.page = page
+        self.main_window = main_window
+        self.manual = manual
+        self.job_kwargs = job_kwargs or {}
+        self.folder: Path | None = None
+        self.state: RollState | None = None
+        self.job: RollJob | None = None
+        self._waiting = False
+        page.resume_roll.connect(self.resume)
+
+    def schedule(self) -> None:
+        """Check once the event loop runs and no dialog is open (`offer_restore` runs one before it)."""
+        QTimer.singleShot(0, self._check_when_idle)
+
+    def _check_when_idle(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        if QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(self.RETRY_MS, self._check_when_idle)
+            return
+        self.check()
+
+    def check(self) -> RollState | None:
+        folder = active_roll()
+        state = load_state(folder) if folder is not None else None
+        if not _resumable(state):
+            self.folder = self.state = None
+            self.page.show_resumable(None)
+            return None
+        assert folder is not None and state is not None
+        self.folder, self.state = folder, state
+        text = resumable_text(state.spec.name, max(1, state.gate_frame or state.next_frame))
+        self.page.show_resumable(text)
+        bar = getattr(self.main_window, "statusBar", None)
+        if bar is not None:
+            bar().showMessage(text, 0)
+        return state
+
+    def resume(self) -> None:
+        """Resume Roll: once the Robolobster and the camera are connected, restore the job and resume it."""
+        if self.folder is None or self.job is not None:
+            return
+        client = self.manual.client
+        if client is None or not client.ready or not self.manual.camera_open:
+            if not self._waiting:
+                self._waiting = True
+                self.manual.devices_ready.connect(self._devices_ready)
+            self.manual.connect_device()
+            return
+        self.page.show_resumable(None)
+        job = RollJob.restore(self.folder, device=lambda: self.manual.client,
+                              camera=lambda: self.manual.camera, **self.job_kwargs)
+        self.job = job
+        self.resumed.emit(job)
+        job.resume()
+
+    def _devices_ready(self) -> None:
+        if self._waiting:
+            self._waiting = False
+            try:
+                self.manual.devices_ready.disconnect(self._devices_ready)
+            except (RuntimeError, TypeError):
+                pass
+            self.resume()

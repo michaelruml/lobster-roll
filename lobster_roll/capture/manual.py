@@ -188,6 +188,9 @@ class ManualMode(QObject):
     Tests pass a factory on a `VirtualClock` and a `SimulatedCamera`.
     """
 
+    #: The Robolobster said hello and the camera is open: a Roll scan can use both.
+    devices_ready = Signal()
+
     # From the device threads to the GUI thread (queued: this object lives in the GUI thread)
     _connected = Signal(object, object)   # HelloReply, StatusReply
     _connect_failed = Signal(str)
@@ -216,6 +219,7 @@ class ManualMode(QObject):
         self.camera_open = False
         self._camera_opening = False
         self.last_capture: Path | None = None
+        self._capture_pending = False                    # Capture Frame asked; a Roll scan's stills are not ours
         self._pitch_on_device: float | None = None
         self._commands: concurrent.futures.ThreadPoolExecutor | None = None
         self._closing = False
@@ -345,6 +349,8 @@ class ManualMode(QObject):
         else:
             self.page.show_estop(False)
         self._open_camera()
+        if self.camera_open:
+            self.devices_ready.emit()
 
     def _on_connect_failed(self, text: str) -> None:
         self.page.show_disconnected(lost=self.page.lost)
@@ -499,6 +505,9 @@ class ManualMode(QObject):
         self.page.show_camera(info.model)
         if info.can(Capability.LIVE_VIEW) and self.camera is not None:
             self.camera.start_live_view()
+        client = self.client
+        if client is not None and client.ready and self.page.connected:
+            self.devices_ready.emit()
 
     def _on_camera_closed(self) -> None:
         self.camera_open = False
@@ -506,6 +515,7 @@ class ManualMode(QObject):
 
     def _on_camera_error(self, text: str) -> None:
         self._camera_opening = False
+        self._capture_pending = False
         self.page.set_capturing(False)
         self.page.say(text, 0)
 
@@ -524,9 +534,13 @@ class ManualMode(QObject):
             self.page.say(_sentence(f"Could not make the Manual folder {folder}: {e.strerror or e}"), 0)
             return
         self.page.set_capturing(True)
+        self._capture_pending = True
         self.camera.capture(folder, next_stem(folder))
 
     def _on_captured(self, path: Path) -> None:
+        if not self._capture_pending:
+            return                                  # a Roll scan's frame: the roll job reports it
+        self._capture_pending = False
         self.page.set_capturing(False)
         self.last_capture = path
         self.page.show_captured(path)

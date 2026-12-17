@@ -7,10 +7,14 @@ from lobster_roll.advance import strip
 from lobster_roll.advance.strip import (
     StripCheck,
     check_strip,
+    eject_move_mm,
     first_frame_offset_mm,
+    frame_position_mm,
     leader_needed_mm,
+    load_move_mm,
     strip_length_mm,
 )
+from lobster_roll.sim.robolobster import SECTION_X, FilmTruth
 
 
 class ConstantsTest(unittest.TestCase):
@@ -98,6 +102,38 @@ class FirstFrameOffsetTest(unittest.TestCase):
             first_frame_offset_mm(-1.0, 38.0)
         with self.assertRaises(ValueError):
             first_frame_offset_mm(0.0, 0.0)
+
+
+class LoadingTest(unittest.TestCase):
+    def test_the_way_to_the_gate(self):
+        self.assertEqual(strip.LOAD_TO_GATE_MM, 96.5)                # 203 / 2 - 5 mm fed in
+        self.assertEqual(load_move_mm(0.0, 38.0), 115.5)             # 96.5 + half a frame
+        self.assertEqual(load_move_mm(70.0, 77.0), 205.0)            # 6×7 with the kit's leader
+
+    def test_frame_positions_include_the_leader(self):
+        self.assertEqual(frame_position_mm(1, 70.0, 77.0), load_move_mm(70.0, 77.0))
+        self.assertEqual(frame_position_mm(2, 70.0, 77.0), 205.0 + 77.0)
+        self.assertEqual(frame_position_mm(6, 0.0, 38.0), 115.5 + 5 * 38.0)
+        with self.assertRaises(ValueError):
+            frame_position_mm(0, 0.0, 38.0)
+
+    def test_the_load_move_centres_frame_1_on_the_simulated_film(self):
+        # The simulator's film starts fed 5 mm into the first section, as the user loads it.
+        for leader, pitch in ((0.0, 38.0), (70.0, 77.0), (40.0, 92.0)):
+            truth = FilmTruth(strip_mm=2 * pitch, pitch_mm=pitch, leader_mm=leader)
+            with self.subTest(leader=leader, pitch=pitch):
+                self.assertAlmostEqual(truth.leading_edge_mm + load_move_mm(leader, pitch), truth.frame_centre_mm(1))
+
+    def test_eject_takes_the_tail_past_the_second_section(self):
+        for frames, pitch, leader in ((6, 38.0, 0.0), (2, 77.0, 70.0), (36, 38.0, 0.0)):
+            for frame in (1, frames):
+                truth = FilmTruth(strip_mm=frames * pitch, pitch_mm=pitch, leader_mm=leader)
+                truth.leading_edge_mm = truth.frame_centre_mm(frame)       # frame centred in the gate
+                truth.leading_edge_mm += eject_move_mm(frame, frames, pitch)
+                with self.subTest(frames=frames, frame=frame):
+                    self.assertAlmostEqual(truth.trailing_edge_mm, SECTION_X[1] + strip.EJECT_MARGIN_MM)
+        with self.assertRaises(ValueError):
+            eject_move_mm(7, 6, 38.0)
 
 
 if __name__ == "__main__":

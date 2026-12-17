@@ -8,6 +8,7 @@ the first to the second mid-strip, so it must be long enough for both to grip it
     leader = leader_needed_mm(strip)        # 70.0: splice at least this much clear leader to its front
     check_strip(strip, leader)              # StripCheck.OK
     first_frame_offset_mm(leader, 77.0)     # 108.5: leading edge to the centre of frame 1
+    load_move_mm(leader, 77.0)              # 205.0: from where it is fed in to frame 1 in the gate
 
 Lengths and margins:
 
@@ -15,6 +16,10 @@ Lengths and margins:
 - grip margin about 6 mm per nip (estimated): how much film each nip must hold;
 - minimum 215 mm (203 + 2 × 6, calculated from that estimate): shorter is refused;
 - recommended 228 mm (a 6-frame 35 mm strip, standard): from here on the hand-over has room to spare.
+
+Loading. The gate sits half-way between the sections, 101.5 mm from each. A strip is fed in leader first
+until the first section grips it, about 5 mm past its rollers (estimated), so its leading edge starts
+96.5 mm before the gate centre. Positions below are film travel from that loading point.
 """
 
 from __future__ import annotations
@@ -29,9 +34,15 @@ __all__ = [
     "NIP_SPACING_MM",
     "RECOMMENDED_STRIP_MM",
     "StripCheck",
+    "EJECT_MARGIN_MM",
+    "FEED_IN_MM",
+    "LOAD_TO_GATE_MM",
     "check_strip",
+    "eject_move_mm",
     "first_frame_offset_mm",
+    "frame_position_mm",
     "leader_needed_mm",
+    "load_move_mm",
     "strip_length_mm",
 ]
 
@@ -40,6 +51,9 @@ GRIP_MARGIN_MM = 6.0                                    # per nip, estimated
 MIN_STRIP_MM = NIP_SPACING_MM + 2 * GRIP_MARGIN_MM      # 215 mm, calculated from the estimate above
 RECOMMENDED_STRIP_MM = 228.0                            # a 6-frame 35 mm strip (6 × 38 mm), standard
 LEADER_STEP_MM = 10.0                                   # leaders are asked for in whole 10 mm
+FEED_IN_MM = 5.0                                        # fed this far past the first section's rollers, estimated
+LOAD_TO_GATE_MM = NIP_SPACING_MM / 2 - FEED_IN_MM       # 96.5 mm: leading edge at loading -> gate centre
+EJECT_MARGIN_MM = 10.0                                  # past the second section, so the next strip goes in clear
 
 _EPS = 1e-6                                             # float slack: 6 × 38.0 must count as 228
 
@@ -90,3 +104,24 @@ def first_frame_offset_mm(leader_mm: float, pitch_mm: float) -> float:
     if leader_mm < 0 or pitch_mm <= 0:
         raise ValueError(f"leader must not be negative and pitch must be positive: {leader_mm}, {pitch_mm}")
     return leader_mm + pitch_mm / 2
+
+
+def frame_position_mm(n: int, leader_mm: float, pitch_mm: float) -> float:
+    """How far the film has travelled from the loading point when frame `n` (1 = the first) is centred
+    in the gate: the way to the gate, the leader and n - 1/2 frames."""
+    if n < 1:
+        raise ValueError(f"frames are counted from 1, not {n}")
+    return LOAD_TO_GATE_MM + first_frame_offset_mm(leader_mm, pitch_mm) + (n - 1) * pitch_mm
+
+
+def load_move_mm(leader_mm: float, pitch_mm: float) -> float:
+    """The first move after loading a strip: from the loading point to frame 1 in the gate."""
+    return frame_position_mm(1, leader_mm, pitch_mm)
+
+
+def eject_move_mm(frame: int, frames: int, pitch_mm: float) -> float:
+    """The move that takes a strip of `frames` frames out past the second section once frame `frame` is
+    in the gate, so the next strip can be loaded. The leader is in front and has already gone through."""
+    if not 1 <= frame <= frames:
+        raise ValueError(f"frame {frame} is not on a strip of {frames}")
+    return NIP_SPACING_MM / 2 + EJECT_MARGIN_MM + (frames - frame + 0.5) * pitch_mm

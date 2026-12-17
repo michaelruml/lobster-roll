@@ -266,6 +266,7 @@ class CapturePage(QWidget):
     estop = Signal()
     control_chosen = Signal(str, str)     # a camera setting picked: (control, the body's own label)
     open_in_convert = Signal()            # Open in Convert: the last frame captured, as a single frame
+    resume_roll = Signal()                # Resume Roll: carry on with the roll left unfinished
 
     def __init__(self, main_window: QWidget):
         super().__init__()
@@ -453,6 +454,10 @@ class CapturePage(QWidget):
         row.addWidget(self.stop_btn, 1)
         row.addWidget(self.estop_btn, 1)
         lay.addLayout(row)
+        self.resume_roll_btn = self._button("Resume Roll", self.resume_roll, "resumeRoll",
+                                            "Carry on scanning the roll that was left unfinished")
+        self.resume_roll_btn.setVisible(False)          # show_resumable() offers it at start
+        lay.addWidget(self.resume_roll_btn)
         return frame
 
     def _add_keys(self):
@@ -569,6 +574,12 @@ class CapturePage(QWidget):
         """A frame was saved at `path`: Open in Convert is offered for it."""
         self.open_btn.setEnabled(True)
         self.open_btn.setToolTip(f"Add {path.name} to Convert, as a single frame")
+
+    def show_resumable(self, text: str | None):
+        """A roll was left unfinished: offer Resume Roll, `text` ("Roll_012 can be resumed at frame 14.")
+        as its tooltip. None hides it again."""
+        self.resume_roll_btn.setVisible(text is not None)
+        self.resume_roll_btn.setToolTip(text or "")
 
     def set_diagnostics_available(self, on: bool):
         self.diagnostics_btn.setEnabled(on)

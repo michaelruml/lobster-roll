@@ -134,6 +134,67 @@ Every default 120 strip (2–4 frames) is shorter, so it needs clear leader spli
 215 mm minus the strip, rounded up to 10 mm. The first frame then sits the leader plus half a
 frame from the leading edge.
 
+## Roll scan
+
+`lobster_roll/capture/roll_job.py` holds `RollJob`, a `QObject` state machine that moves only when a
+signal arrives: a result from its device thread, the camera worker's `captured`, `error` or
+`controls_changed`, the user's answer to a `Prompt`, or a button (Pause, Resume, Stop, Retake).
+
+```mermaid
+stateDiagram-v2
+  [*] --> ARM
+  ARM --> LOAD: checks passed, test still is RAW, exposure locked, zeroed
+  ARM --> [*]: refused (no device, unverified, strip too short, not RAW)
+  LOAD --> SETTLE: strip fed in, first frame brought to the gate
+  SETTLE --> CAPTURE: 0.5-1 s, exposure read back
+  CAPTURE --> SAVED: the RAW is on disk
+  SAVED --> ADVANCE
+  ADVANCE --> SETTLE: next frame on the strip
+  ADVANCE --> LOAD: strip moved out, next strip
+  ADVANCE --> DONE: frame count reached
+  SETTLE --> PAUSE
+  SAVED --> PAUSE
+  PAUSE --> SETTLE: Resume
+  CAPTURE --> FAULT: camera error
+  ADVANCE --> FAULT: lost link, stopped move
+  SETTLE --> FAULT: jam, no film, exposure changed
+  FAULT --> SETTLE: Resume, hello, frame confirmed
+  PAUSE --> STOPPED: Stop
+  FAULT --> STOPPED: Stop
+  SAVED --> STOPPED: Stop
+  DONE --> [*]
+  STOPPED --> [*]
+```
+
+- **ARM** checks the Robolobster, the camera and every strip with `check_strip()` before asking
+  anything, then asks for the O-ring, Insert and adapter check and, for strips under 228 mm, the
+  leader used. It takes a test still into `liveview/` and refuses with the `NotRaw` text if that
+  still is not a camera RAW. Then it locks the exposure: shutter, aperture and ISO are written once
+  and read back before every shot. Last, it zeroes the device. Nothing moves before this.
+- **Loading.** The user feeds a strip into the first section, leader first, until it grips (about
+  5 mm past the rollers, estimated). The first move is `load_move_mm()`: 96.5 mm to the gate centre,
+  plus the leader, plus half a frame. A roll is one long strip, or cut strips of the frames per
+  strip set in Settings. After a strip's last frame `eject_move_mm()` moves it out past the second
+  section and the job asks for the next one.
+- **Order.** The film moves only after `captured` reports the RAW on disk. Each move is split into
+  pieces the device accepts (`max_move_mm`).
+- **Folder.** `<Output>/<YYYY-MM-DD>_<RollName>/` holds `<RollName>_F01.<raw>` … and nothing else
+  at the top level, apart from `superseded/` (earlier takes of retaken frames), `liveview/` (the test
+  still) and `.roll.json`. The Output folder is `capture/roll_dir` (default
+  `~/Pictures/Lobster Roll`).
+- **State.** `.roll.json` (the spec, the files saved, the frame in the gate, the locked exposure) is
+  written atomically, as a temp file renamed over the old one, at every step. During a move the
+  frame in the gate is saved as 0 (unknown). `capture/roll_active` names the roll not finished yet.
+- **Faults and resume.** A lost link, a move that ended early, a camera error, a changed exposure
+  or a strategy verdict (`jam`, `no film`) puts the job in FAULT with one sentence. Resume runs
+  `hello` again and asks the user to confirm which frame is centred in the gate, or to load the
+  strip again if the fault came while one was being loaded. After an app restart, `ResumeOffer`
+  waits until DumbConvert's `offer_restore()` dialog has closed, then shows "Roll_012 can be resumed
+  at frame 14." in the status bar and a Resume Roll button on the Capture page. No second dialog
+  follows.
+- **End.** The job stops at the frame count the user set (default 36), or on Stop. With no film
+  sensor it cannot find the end of the film; the frame-detection stub says so when it is chosen.
+
 ## Platform policy
 
 - **macOS** is the platform for v0.

@@ -77,7 +77,12 @@ flowchart LR
   exposure and white-balance settings, RAW stills), with live view taken in memory through a small
   patch to the vendored driver (`vendor/negpy-capture/VENDORED.md`). White balance only tints live
   view and is never changed on open; the "Neutral live view" setting (`camera/neutral_live_view`,
-  off by default) sets it to daylight while the app holds the camera. The simulated
+  off by default) sets it to daylight while the app holds the camera. When macOS holds the camera
+  (libgphoto2 -53), `lobster_roll/camera/macos_claim.py` names the running app that holds or wakes
+  it ("Photos is holding the camera. Quit Photos, then click Reconnect."), and `retry_open()`
+  opens with backoff. It never kills `ptpcamerad` on its own: `take_from_macos()` kills it and opens
+  in the same call, only with the experimental "Take the camera from macOS" setting
+  (`camera/take_from_macos`, off by default). On Linux the module imports and does nothing. The simulated
   camera stands in for it in tests and on a Mac with no camera attached.
 - **Hand-off to Convert.** A Roll scan writes its frames into one roll folder, named so that
   file-name order is frame order. When the roll is finished, `lobster_roll.capture.handoff.hand_over()`

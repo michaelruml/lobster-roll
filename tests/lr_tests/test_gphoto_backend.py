@@ -9,11 +9,12 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from negpy_capture.simulated import gphoto as sim
 
 from lobster_roll import camera
-from lobster_roll.camera import gphoto_backend
+from lobster_roll.camera import gphoto_backend, macos_claim
 from lobster_roll.camera.gphoto_backend import GphotoBackend
 
 
@@ -235,11 +236,29 @@ class SessionTest(GphotoBackendTestCase):
         fake.claim_error = -53
         backend = GphotoBackend(gp_module=fake, neutral_live_view=lambda: False)
         (info,) = backend.list_cameras()
-        with self.assertRaises(camera.CameraClaimed) as caught:
+        with (
+            mock.patch.object(macos_claim, "IS_MACOS", True),
+            mock.patch.object(macos_claim, "running_processes", return_value=["launchd", "ptpcamerad"]),
+            self.assertRaises(camera.CameraClaimed) as caught,
+        ):
             backend.open(info)
         self.assertEqual(fake.inits, 1)  # a held body is not retried: the message comes at once
-        self.assertIn("another program is holding it", str(caught.exception))
+        self.assertEqual(caught.exception.holders, ())
+        self.assertIn("macOS is holding it", str(caught.exception))
         self.assertIn("Reconnect", str(caught.exception))
+
+    def test_claim_conflict_names_the_app_holding_the_camera(self):
+        fake = nikon_d810()
+        fake.claim_error = -53
+        backend = GphotoBackend(gp_module=fake, neutral_live_view=lambda: False)
+        (info,) = backend.list_cameras()
+        with (
+            mock.patch.object(macos_claim, "running_processes", return_value=["Finder", "Photos", "ptpcamerad"]),
+            self.assertRaises(camera.CameraClaimed) as caught,
+        ):
+            backend.open(info)
+        self.assertEqual(caught.exception.holders, ("Photos",))
+        self.assertEqual(str(caught.exception), "Photos is holding the camera. Quit Photos, then click Reconnect.")
 
     def test_other_open_errors_are_camera_unavailable(self):
         fake = nikon_d810()

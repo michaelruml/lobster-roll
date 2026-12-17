@@ -31,6 +31,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from lobster_roll.camera import macos_claim
 from lobster_roll.camera.base import (
     APERTURE,
     COLOUR_TEMPERATURE,
@@ -38,7 +39,6 @@ from lobster_roll.camera.base import (
     ISO,
     SHUTTER,
     WHITE_BALANCE,
-    CameraClaimed,
     CameraInfo,
     CameraUnavailable,
     Capability,
@@ -84,21 +84,11 @@ LABELS = {
 #: Sony and Panasonic; "Fine Weather" on Fujifilm and OM System bodies).
 _DAYLIGHT = re.compile(r"daylight|sunny|fine weather", re.IGNORECASE)
 
-_CLAIMED_MESSAGE = (
-    "The camera is connected, but another program is holding it. Quit Photos, Preview, Image Capture "
-    "and any app that syncs photos, then click Reconnect."
-)
-
-
 def _neutral_live_view_setting() -> bool:
     """The saved "Neutral live view" setting; off when it was never set or settings cannot be read."""
-    try:
-        from lobster_roll import prefs
+    from lobster_roll import prefs
 
-        return bool(prefs.settings().value(NEUTRAL_LIVE_VIEW_KEY, False, type=bool))
-    except Exception as e:  # noqa: BLE001 — a setting must never stop a camera from opening
-        log.warning("could not read %s: %s", NEUTRAL_LIVE_VIEW_KEY, e)
-        return False
+    return prefs.flag(NEUTRAL_LIVE_VIEW_KEY)
 
 
 def _driver() -> Any:
@@ -224,8 +214,9 @@ class GphotoSession:
         try:
             self._driver.open()
         except gphoto.CameraClaimedError as e:
-            log.warning("camera claimed: %s", e)
-            raise CameraClaimed(_CLAIMED_MESSAGE) from e
+            claimed = macos_claim.claimed_error()
+            log.warning("camera claimed: %s (holders: %s)", e, ", ".join(claimed.holders) or "none found")
+            raise claimed from e
         except gphoto.CameraUnavailable as e:
             raise CameraUnavailable(str(e)) from e
         except gphoto.GphotoError as e:

@@ -4,9 +4,10 @@ The ESP-IDF project for the Robolobster: a Waveshare ESP32-S3-Zero that drives t
 steppers through ULN2003 boards and talks to Lobster Roll over USB-C. It speaks the protocol in
 [`protocol/SPEC.md`](../protocol/SPEC.md). See also [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
 
-Status: the board facts, settings, half-step sequencer, coil HAL and the motion planner are in
-place, the planner with host unit tests; the protocol, safety rules and transports are filled in by
-the remaining tasks of LOBSTER-ROLL-04. Nothing has run on real hardware yet.
+Status: the board facts, settings, half-step sequencer, coil HAL, the motion planner, the safety
+rules and the protocol state machine are in place, all pure C with host unit tests; the ESP-IDF glue
+(step timer, USB CDC-ACM and UART transports, watchdogs) is filled in by the remaining tasks of
+LOBSTER-ROLL-04. Nothing has run on real hardware yet.
 
 ## Layout
 
@@ -18,7 +19,7 @@ the remaining tasks of LOBSTER-ROLL-04. Nothing has run on real hardware yet.
 | `components/rl_hal/` | GPIO and step-timer interface (the eight driver inputs, a gptimer) | yes |
 | `components/stepper/` | Half-step sequencer for one ULN2003 channel | pure C |
 | `components/motion/` | Trapezoidal planner in mm, two-nip coordinator, lead, pre-tension, forward finish | pure C |
-| `components/protocol/` | NDJSON parser and replies (cJSON) | pure C |
+| `components/protocol/` | NDJSON framing (512-byte cap), parser and replies (cJSON), the state machine, every command and error code, the calib block | pure C |
 | `components/safety/` | Keep-alive, move cap and time limit, tension cap, e-stop latch, coils-off rule | pure C |
 | `components/transport/` | TinyUSB CDC-ACM or UART0 behind one interface | yes |
 | `components/config/` | Settings (`pitch_mm`, speeds, `backlash_mm`, `pretension_mm`, `lead_pct`, the opaque `calib` block) and their NVS storage | pure C, NVS part ESP-IDF |
@@ -86,10 +87,32 @@ cmake --build build-host
 ctest --test-dir build-host --output-on-failure
 ```
 
-Unity comes from the ESP-IDF checkout when `IDF_PATH` is set (after `export.sh`), otherwise CMake
-fetches it from GitHub. The motion tests (`test/host/test_motion.c`) check the planner against the
-simulator's numbers (`lobster_roll/sim/robolobster.py`) at the default settings: a 38 mm move
-reports `eta_ms` 6634 and `moved_mm` 38.004 at the built-in 102.2 half-steps per mm.
+Unity and cJSON come from the ESP-IDF checkout when `IDF_PATH` is set (after `export.sh`),
+otherwise CMake fetches them from GitHub at the same releases.
+
+| Test | What it checks |
+|---|---|
+| `test_motion.c` | The planner against the simulator's numbers (`lobster_roll/sim/robolobster.py`) at the default settings: a 38 mm move reports `eta_ms` 6634 and `moved_mm` 38.004 at the built-in 102.2 half-steps per mm. |
+| `test_safety.c` | The caps, the time limit (profile × 1.5 + 1 s), the keep-alive (1.5 s), the e-stop latch, the drive rule. |
+| `test_protocol.c` | The protocol core end to end: the state table of SPEC §10.2, the error order of §7, framing and the 512-byte cap, hello and the unverified device, keep-alive, time limit, e-stop, disconnect, coils off within 50 ms of the last step, settings and the calib block. |
+| `test_golden.c` | Replays every file in `protocol/examples/v1.0/` against the core and compares each reply and event byte for byte (see its header for how the illustrative parts are settled). |
+
+`device_fixture.c` runs the core on a virtual clock with a fake host and a fake step executor.
+
+### How the glue drives the protocol core
+
+`components/protocol/include/protocol.h` is the contract for the ESP-IDF glue: `proto_init()` at
+boot (emits `boot`), `proto_rx()` with the host's bytes, `proto_tick()` every few ms, the step timer
+runs `proto_active_plan()` and reports `proto_motion_progress()`, `proto_drive_on()` decides the
+coils, `proto_disconnect()` on a DTR drop. All calls from one task or under one lock.
+
+### The calib block
+
+The `calib` setting is opaque to the host. On this device it is the simulator's version 1 block,
+`{"v":1,"mm_per_step":[first,second],"trim":t}` (film mm per half-step of each section, and the
+trim on the second); `config.set calib` refuses anything else with `BAD_ARG`, and a stored block
+that cannot be read falls back to the built-in estimate with `calibrated: false`. The golden files
+show placeholder blocks (`"1:est:…"`, `"1:cal:…"`); the replay swaps them for real ones.
 
 ## Flash
 

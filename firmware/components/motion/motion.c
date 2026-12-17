@@ -3,6 +3,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "safety.h"
+
 void motion_calib_default(motion_calib_t *cal)
 {
     cal->mm_per_step[MOTION_NIP_FIRST] = 1.0 / RL_CALIB_EST_HALF_STEPS_PER_MM;
@@ -202,7 +204,7 @@ motion_err_t motion_plan_move(const motion_t *m, const rl_config_t *cfg, const m
     if (!isfinite(mm) || !isfinite(speed_mm_s) || speed_mm_s <= 0.0 || !calib_ok(cal)) {
         return MOTION_ERR_BAD_ARG;
     }
-    if (fabs(mm) > RL_LIMIT_MAX_MOVE_MM || (raw && fabs(mm) > RL_LIMIT_RAW_MOVE_MM)) {
+    if (!safety_move_cap_ok(mm, raw)) {
         return MOTION_ERR_LIMIT;
     }
     plan_film_move(m, cfg, cal, mm, motion_clamp_speed(speed_mm_s), raw, out);
@@ -219,7 +221,7 @@ motion_err_t motion_plan_advance(const motion_t *m, const rl_config_t *cfg, cons
         return MOTION_ERR_NOT_CONFIGURED;
     }
     const double mm = (double)frames * cfg->pitch_mm;
-    if (mm > RL_LIMIT_MAX_MOVE_MM) {
+    if (!safety_move_cap_ok(mm, false)) {
         return MOTION_ERR_LIMIT;
     }
     plan_film_move(m, cfg, cal, mm, motion_clamp_speed(cfg->cruise_mm_s), false, out);
@@ -233,7 +235,7 @@ motion_err_t motion_plan_tension(const motion_t *m, const rl_config_t *cfg, cons
     if (!isfinite(mm) || mm < 0.0 || !calib_ok(cal)) {
         return MOTION_ERR_BAD_ARG;
     }
-    if (mm > RL_LIMIT_MAX_TENSION_MM) {
+    if (!safety_tension_cap_ok(mm)) {
         return MOTION_ERR_LIMIT;
     }
     plan_begin(out, cfg, cal);

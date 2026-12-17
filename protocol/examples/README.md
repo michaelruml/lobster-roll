@@ -25,9 +25,14 @@ Rules every file follows (the test enforces them):
   `ref` is its id. `moved_mm` is the net move, and each `pos_mm` is the start position plus it.
 - Every line, `\n` included, is at most 512 bytes.
 - Outside `rejected.ndjson`, every request is valid against the request schema.
+- The `calib` values (`"1:est:…"`, `"1:cal:…"`) are placeholders for the opaque block: the host
+  never reads it. A device stores its own format (the simulator's and the firmware's is a JSON
+  object with `"v":1`), so a replay swaps the placeholders for blocks the device can read.
 - Times (`eta_ms`, `uptime_ms`) follow the default settings (cruise 6 mm/s, 20 mm/s², backlash
   0.5 mm) but are illustrative: the keep-alive `ping`s a host sends every 500 ms during motion are
-  shown once or twice, not at their real rate.
+  shown once or twice, not at their real rate. Distances are exact mm; a device rounds them to its
+  whole drive steps (38.004 for 38 mm at the built-in estimate), and a replay uses a calibration of
+  exactly 100 steps per mm to match them.
 
 Between them, the files use every command, event, error code, `boot` and `stopped` reason and
 config key at least once.

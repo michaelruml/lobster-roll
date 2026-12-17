@@ -1,4 +1,5 @@
-# Host unit tests for the pure-C firmware components (motion, and later protocol and safety).
+# Host unit tests for the pure-C firmware components: motion, safety and protocol, the last also
+# replayed against the golden NDJSON files in protocol/examples/v1.0/.
 # They build with the host's own C compiler, no ESP-IDF target needed:
 #
 #   cmake -S test/host -B build-host && cmake --build build-host && ctest --test-dir build-host --output-on-failure
@@ -31,10 +32,42 @@ target_include_directories(unity PUBLIC ${UNITY_SRC})
 target_compile_definitions(unity PUBLIC UNITY_INCLUDE_DOUBLE UNITY_DOUBLE_PRECISION=1e-12)
 target_compile_options(unity PRIVATE -Wno-error)
 
+# cJSON, as ESP-IDF ships it (components/json), or fetched at the same release.
+if(DEFINED ENV{IDF_PATH} AND EXISTS "$ENV{IDF_PATH}/components/json/cJSON/cJSON.c")
+    set(CJSON_SRC "$ENV{IDF_PATH}/components/json/cJSON")
+else()
+    include(FetchContent)
+    FetchContent_Declare(cjson
+        GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
+        GIT_TAG v1.7.19
+        SOURCE_SUBDIR no-cmake) # fetch only: the cjson target below builds cJSON.c itself
+    FetchContent_MakeAvailable(cjson)
+    set(CJSON_SRC "${cjson_SOURCE_DIR}")
+endif()
+add_library(cjson STATIC ${CJSON_SRC}/cJSON.c)
+target_include_directories(cjson PUBLIC ${CJSON_SRC})
+target_compile_options(cjson PRIVATE -Wno-error)
+
 # The pure-C components, as plain static libraries (their CMakeLists.txt checks ESP_PLATFORM).
 add_subdirectory(${FIRMWARE_DIR}/components/config config)
 add_subdirectory(${FIRMWARE_DIR}/components/stepper stepper)
+add_subdirectory(${FIRMWARE_DIR}/components/safety safety)
 add_subdirectory(${FIRMWARE_DIR}/components/motion motion)
+add_subdirectory(${FIRMWARE_DIR}/components/protocol protocol)
+
+# The firmware version the hello reply reports: PROJECT_VER from the firmware's CMakeLists.txt.
+file(STRINGS ${FIRMWARE_DIR}/CMakeLists.txt _project_ver REGEX "^set\\(PROJECT_VER ")
+string(REGEX REPLACE ".*\"([^\"]+)\".*" "\\1" RL_FW_VERSION "${_project_ver}")
+if(NOT RL_FW_VERSION)
+    message(FATAL_ERROR "PROJECT_VER not found in ${FIRMWARE_DIR}/CMakeLists.txt")
+endif()
+
+# A fake host, clock and step executor around the protocol core, shared by the protocol tests.
+add_library(device_fixture STATIC device_fixture.c)
+target_include_directories(device_fixture PUBLIC ${CMAKE_CURRENT_LIST_DIR})
+target_link_libraries(device_fixture PUBLIC protocol unity cjson)
+target_compile_definitions(device_fixture PUBLIC RL_FW_VERSION="${RL_FW_VERSION}"
+    GOLDEN_DIR="${FIRMWARE_DIR}/../protocol/examples/v1.0")
 
 enable_testing()
 
@@ -45,3 +78,6 @@ function(host_test name)
 endfunction()
 
 host_test(test_motion motion config)
+host_test(test_safety safety config)
+host_test(test_protocol device_fixture)
+host_test(test_golden device_fixture)

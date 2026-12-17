@@ -1,8 +1,9 @@
 # Local CI runs
 
-GitHub Actions are not yet enabled on the fork (`gh run list -R michaelruml/lobster-roll` shows no
-runs). Until they are, the workflow's jobs are run on the Mac after each push and recorded here
-(decision D8). A green local run counts as passing. Jobs that need Linux, Windows, Docker or ESP-IDF
+Until 2026-12-16 GitHub Actions had never run on the fork (`gh run list -R michaelruml/lobster-roll`
+showed no runs), so the workflow's jobs were run on the Mac after each push and recorded here
+(decision D8). Since 2026-12-17 the *Lobster Roll* workflow runs on GitHub; this file now records
+only jobs that GitHub could not run, run on the Mac instead. A green local run counts as passing. Jobs that need Linux, Windows, Docker or ESP-IDF
 are run as far as the Mac allows, otherwise marked "not run".
 
 ## 2026-12-16, commit `e997fc8` (package skeleton)
@@ -61,3 +62,16 @@ now also has pyserial 3.5 and pyright 1.1.414.
 | test (ubuntu-latest) | not run: no Linux or Docker on this Mac |
 | test (windows-latest) | not run: no Windows |
 | negpy | not re-run: `vendor/negpy` is unchanged since `e997fc8`, where it passed |
+
+## 2026-12-17, commit `68c6527` (UPSTREAM.md and the hook check)
+
+Workflow: `lobster-roll.yml`, run 49934058263. On GitHub, `test (ubuntu-latest)` and `negpy`
+passed. `test (macos-latest)` never started: "The job was not acquired by Runner of type hosted even
+after multiple attempts" (GitHub's macOS arm64 capacity); a re-run was still queued after 10 minutes.
+So the macOS job was run on the Mac (macOS 26.1, Apple Silicon, Python 3.13 as the workflow).
+
+| Job | Result |
+|---|---|
+| test (macos-latest) | passed on the Mac: lint `ruff check .` (ruff 0.17.5) clean; hooks `python tools/check_hooks.py`, all 2 hooks in place; type checks `pyright` (1.1.414), 0 errors; tests `QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests`, 257 tests OK (5 skipped, 1 expected failure), 8 min 26 s. Includes the 7 new `lr_tests.test_check_hooks` tests |
+| test (ubuntu-latest) | passed on GitHub: lint, hooks (all 2 in place), pyright 0 errors, tests OK |
+| negpy | passed on GitHub |

@@ -4,13 +4,17 @@
     page.set_active(True)               # set_tab(4): the page's own keys on, the keyboard to the page
     page.set_active(False)              # any other tab: its keys off again
 
-Left, the live view; right, three panels built like DumbConvert's own: Robolobster (the link and its
-state), Camera (the body and its exposure) and Manual (move the film, advance one frame, capture one,
-then open it in Convert).
+Left, the live view; right, four panels built like DumbConvert's own: Robolobster (the link and its
+state), Camera (the body and its exposure), Roll scan (name, frames, strips; Start, Pause, Stop, Retake;
+the job's questions with a Continue button; its own `RollProgress` under the panel) and Manual (move the
+film, advance one frame, capture one, then open it in Convert).
 
 The page only shows state and asks for things: every button emits a film-level signal (`jog(mm)`,
 `advance()`, `capture()`, `stop()`, `estop()`, ...), and Manual mode (`lobster_roll.capture.manual`) runs
 them on the devices and reports back through `show_connected`, `set_moving`, `show_estop`, `say`, ...
+Roll scan (`lobster_roll.capture.roll_scan`) does the same for the `roll_*` signals and `show_roll*`.
+While a roll scan is under way and not waiting for the user, the Manual panel's moves and Capture Frame
+are off, so nothing moves the film or takes a picture behind the job's back.
 Nothing here names a motor or a nip, and tension is not a control: the UI speaks of the film only.
 
 The page's keys are page-local `QShortcut`s in `shortcuts`, on only while the Capture tab shows.
@@ -28,6 +32,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QPushButton,
     QScrollArea,
@@ -42,9 +47,13 @@ from PySide6.QtWidgets import (
 from dumbconvert import app as dc
 from dumbconvert.exif_panel import ChevronCombo
 from lobster_roll import DEVICE_NAME
+from lobster_roll.advance import strategy as s
+from lobster_roll.advance.settings_panel import NumberField
 from lobster_roll.camera.base import APERTURE, ISO, SHUTTER, WHITE_BALANCE, Control
+from lobster_roll.capture.roll_job import PromptKind, State
 
-__all__ = ["CONTROL_ROWS", "JOGS", "CapturePage", "EstopButton", "JogButton", "LiveView", "connected_text", "moved_text"]
+__all__ = ["CONTROL_ROWS", "JOGS", "CapturePage", "EstopButton", "JogButton", "LiveView", "connected_text",
+           "convert_text", "moved_text"]
 
 #: The jog buttons, left to right: (object name, film travel in mm, key). Negative is back.
 JOGS = (
@@ -68,6 +77,12 @@ ESTOP_NOTE = "Emergency stop is on. Reset to carry on."
 UNVERIFIED_NOTE = f"This {DEVICE_NAME} has not been set up yet. Moves are disabled."
 UNCALIBRATED_NOTE = "Not calibrated yet. Use Calibrate… for accurate frame spacing."
 STATUS_MS = 5000                         # how long a status message stays
+ROLL_FRAMES_MAX = 999
+
+# Roll scan states, as the page groups them
+ROLL_IDLE = (State.IDLE, State.DONE, State.STOPPED)        # no job, or it ended: Start is offered
+ROLL_HELD = (State.PAUSE, State.FAULT)                     # Resume is offered; the Manual panel works
+ARM_PROMPTS = (PromptKind.FILM_PARTS, PromptKind.LEADER)   # asked before the film moves: Cancel ends the job
 
 
 def _mm(mm: float) -> str:
@@ -78,6 +93,11 @@ def _mm(mm: float) -> str:
 def moved_text(mm: float) -> str:
     """The status message after a jog: "Moved the film 10 mm forward." / "Moved the film 1 mm back." """
     return f"Moved the film {_mm(mm)} mm {'forward' if mm >= 0 else 'back'}."
+
+
+def convert_text(n: int) -> str:
+    """The button offered after Stop: "Convert the 14 frames scanned" (one frame: "the 1 frame")."""
+    return f"Convert the {n} frame{'s' if n != 1 else ''} scanned"
 
 
 def connected_text(fw: str) -> str:
@@ -203,6 +223,16 @@ class _Tinted(QLabel):
             self._recolour()
 
 
+class _NameEdit(QLineEdit):
+    """A text field on the page: Return ends the typing there, rather than taking the page's Capture Frame."""
+
+    def event(self, e):
+        if e.type() == QEvent.Type.ShortcutOverride and e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            e.accept()
+            return True
+        return super().event(e)
+
+
 class LiveView(QWidget):
     """The live view: the newest frame scaled to fit, on the window's own backdrop (nothing painted
     behind it, as behind the photo on Convert). With no frame, one quiet line says why."""
@@ -267,6 +297,17 @@ class CapturePage(QWidget):
     control_chosen = Signal(str, str)     # a camera setting picked: (control, the body's own label)
     open_in_convert = Signal()            # Open in Convert: the last frame captured, as a single frame
     resume_roll = Signal()                # Resume Roll: carry on with the roll left unfinished
+    roll_start = Signal()                 # Start Roll Scan
+    roll_pause = Signal()
+    roll_resume = Signal()                # Resume, after Pause or a fault
+    roll_stop = Signal()
+    roll_retake = Signal()                # Retake Frame: the frame in the gate, before the film moves on
+    roll_continue = Signal(object)        # Continue on the job's question: the leader used (mm), or None
+    roll_cancel = Signal()                # Cancel on a question asked before the film moved
+    roll_convert = Signal()               # Convert the N frames scanned, after Stop
+    roll_frames_set = Signal(int)         # the roll's frame count was changed
+    roll_per_strip_set = Signal(int)      # frames per strip was changed
+    activated = Signal()                  # the Capture tab is shown
 
     def __init__(self, main_window: QWidget):
         super().__init__()
@@ -286,6 +327,8 @@ class CapturePage(QWidget):
         self.moving = False
         self.camera_ready = False
         self.capturing = False
+        self.roll_state = State.IDLE      # the Roll scan job's state (IDLE: none)
+        self.roll_prompt = None           # the job's question waiting for Continue, a roll_job.Prompt
 
         self.viewer = LiveView()
         self.toast = dc.Toast(self.viewer)
@@ -295,6 +338,11 @@ class CapturePage(QWidget):
         col.setSpacing(14)
         col.addWidget(self._build_robolobster())
         col.addWidget(self._build_camera())
+        col.addWidget(self._build_roll())
+        # The scan's own progress line, under its panel: DumbConvert drives the window's roll_progress
+        self.roll_progress = dc.RollProgress()
+        self.roll_progress.setObjectName("rollScanProgress")
+        col.addWidget(self.roll_progress)
         col.addWidget(self._build_manual())
         col.addStretch(1)
         right_w = QWidget()
@@ -398,14 +446,15 @@ class CapturePage(QWidget):
         return frame
 
     @staticmethod
-    def _row(lay: QVBoxLayout, name: str, about: str, control: QWidget, tip: str):
+    def _row(lay: QVBoxLayout, name: str, about: str, control: QWidget, tip: str) -> QLabel | None:
         """One setting as on the Settings page: its name (and a short line under it) on the left,
-        its control on the right."""
+        its control on the right. Returns the short line, if there is one."""
         text = QVBoxLayout()
         text.setSpacing(2)
         n = QLabel(name)
         n.setToolTip(tip)
         text.addWidget(n)
+        a = None
         if about:
             a = QLabel(about)
             a.setObjectName("rollSub")
@@ -417,6 +466,103 @@ class CapturePage(QWidget):
         r.addSpacing(18)
         r.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addLayout(r)
+        return a
+
+    def _build_roll(self) -> QFrame:
+        frame, lay = self._section("Roll scan")
+        self.roll_name_edit = _NameEdit()
+        self.roll_name_edit.setObjectName("rollName")
+        self.roll_name_edit.setFixedWidth(NumberField.WIDTH + 30)
+        self.roll_name_edit.setMaxLength(40)
+        self.roll_name_edit.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.roll_name_edit.returnPressed.connect(self.setFocus)     # the keys go back to the film
+        tip = "Names the roll's folder, its frames and the roll in Convert"
+        self.roll_name_edit.setToolTip(tip)
+        self._row(lay, "Roll name", "", self.roll_name_edit, tip)
+        self.roll_frames = NumberField(36, 1, ROLL_FRAMES_MAX, tip="Frames to scan on this roll")
+        self.roll_frames.setObjectName("rollFrames")
+        self.roll_frames.changed.connect(lambda v: self.roll_frames_set.emit(int(v)))
+        self._row(lay, "Frames", "The scan stops after this many.", self.roll_frames,
+                  "The scan stops after this many frames: without film sensors it cannot find the end itself")
+        self.roll_per_strip = NumberField(6, s.FRAMES_PER_STRIP_MIN, s.FRAMES_PER_STRIP_MAX,
+                                          tip="Frames on one cut strip of this format")
+        self.roll_per_strip.setObjectName("rollFramesPerStrip")
+        self.roll_per_strip.changed.connect(lambda v: self.roll_per_strip_set.emit(int(v)))
+        self._row(lay, "Frames per strip", "", self.roll_per_strip,
+                  "The scan asks for the next strip after this many frames (Settings › Frame advance)")
+        self.roll_summary = QLabel("")
+        self.roll_summary.setObjectName("rollSub")
+        self.roll_summary.setWordWrap(True)
+        self.roll_summary.setToolTip("Film format, distance and leader: Settings › Frame advance")
+        self.roll_summary.setVisible(False)             # show_roll_fields() fills it
+        lay.addWidget(self.roll_summary)
+
+        # The job's question, with Continue (and Cancel before the film has moved)
+        self.prompt_box = QWidget()
+        self.prompt_box.setObjectName("rollPrompt")
+        box = QVBoxLayout(self.prompt_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(8)
+        self.prompt_label = QLabel("")
+        self.prompt_label.setWordWrap(True)
+        f = QFont(self.prompt_label.font())
+        f.setWeight(QFont.Weight.DemiBold)
+        self.prompt_label.setFont(f)
+        box.addWidget(self.prompt_label)
+        self.prompt_detail = QLabel("")
+        self.prompt_detail.setObjectName("rollSub")
+        self.prompt_detail.setWordWrap(True)
+        box.addWidget(self.prompt_detail)
+        self.leader_used = NumberField(s.DEFAULT_LEADER_MM, s.LEADER_MIN_MM, s.LEADER_MAX_MM, 0, "mm",
+                                       tip="Length of the leader you spliced on, in mm")
+        self.leader_used.setObjectName("leaderUsed")
+        self.leader_row = QWidget()
+        lr = QVBoxLayout(self.leader_row)
+        lr.setContentsMargins(0, 0, 0, 0)
+        self._row(lr, "Leader used", "", self.leader_used, "Length of the leader you spliced on, in mm")
+        box.addWidget(self.leader_row)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.continue_btn = dc.button("Continue", self._continue)
+        self.continue_btn.setObjectName("rollContinue")
+        self.cancel_btn = self._button("Cancel", self.roll_cancel, "rollCancel", "Do not scan this roll")
+        row.addWidget(self.continue_btn, 1)
+        row.addWidget(self.cancel_btn, 1)
+        box.addLayout(row)
+        self.prompt_box.setVisible(False)
+        lay.addWidget(self.prompt_box)
+        self.roll_warning = _Tinted("warn")
+        self.roll_warning.setVisible(False)
+        lay.addWidget(self.roll_warning)
+        self.roll_fault = _Tinted("danger")
+        self.roll_fault.setVisible(False)
+        lay.addWidget(self.roll_fault)
+
+        self.start_roll_btn = self._button("Start Roll Scan", self.roll_start, "startRollScan",
+                                           "Scan the roll frame by frame into its own folder, then open it in Convert")
+        lay.addWidget(self.start_roll_btn)
+        self.pause_roll_btn = dc.button("Pause", self._pause_or_resume)
+        self.pause_roll_btn.setObjectName("pauseRollScan")
+        self.stop_roll_btn = self._button("Stop", self.roll_stop, "stopRollScan",
+                                          "End the scan after the frame under way; the frames scanned are kept")
+        self.retake_btn = self._button("Retake Frame", self.roll_retake, "retakeFrame",
+                                       "Take the frame in the gate again before the film moves on. For an earlier "
+                                       "frame, move the film back and use Capture Frame")
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        for b in (self.pause_roll_btn, self.stop_roll_btn, self.retake_btn):
+            b.setMinimumWidth(0)
+            row.addWidget(b, 1)
+        lay.addLayout(row)
+        self.convert_btn = self._button("", self.roll_convert, "convertScanned",
+                                        "Open the frames scanned before Stop in Convert, as one roll")
+        self.convert_btn.setVisible(False)              # offer_convert() shows it after Stop
+        lay.addWidget(self.convert_btn)
+        self.resume_roll_btn = self._button("Resume Roll", self.resume_roll, "resumeRoll",
+                                            "Carry on scanning the roll that was left unfinished")
+        self.resume_roll_btn.setVisible(False)          # show_resumable() offers it at start
+        lay.addWidget(self.resume_roll_btn)
+        return frame
 
     def _build_manual(self) -> QFrame:
         frame, lay = self._section("Manual")
@@ -454,10 +600,6 @@ class CapturePage(QWidget):
         row.addWidget(self.stop_btn, 1)
         row.addWidget(self.estop_btn, 1)
         lay.addLayout(row)
-        self.resume_roll_btn = self._button("Resume Roll", self.resume_roll, "resumeRoll",
-                                            "Carry on scanning the roll that was left unfinished")
-        self.resume_roll_btn.setVisible(False)          # show_resumable() offers it at start
-        lay.addWidget(self.resume_roll_btn)
         return frame
 
     def _add_keys(self):
@@ -484,6 +626,16 @@ class CapturePage(QWidget):
             sc.setEnabled(on)
         if on:
             self.setFocus()
+            self.activated.emit()
+
+    def _continue(self):
+        prompt = self.roll_prompt
+        if prompt is None:
+            return
+        self.roll_continue.emit(self.leader_used.value() if prompt.kind == PromptKind.LEADER else None)
+
+    def _pause_or_resume(self):
+        (self.roll_resume if self.roll_state in ROLL_HELD else self.roll_pause).emit()
 
     # --- What the page shows ------------------------------------------------------------------------
 
@@ -581,6 +733,58 @@ class CapturePage(QWidget):
         self.resume_roll_btn.setVisible(text is not None)
         self.resume_roll_btn.setToolTip(text or "")
 
+    # --- Roll scan ---------------------------------------------------------------------------------
+
+    def show_roll_fields(self, name: str, frames: int, per_strip: int, summary: str):
+        """The roll to scan: its name, frame count, frames per strip and the frame-advance summary."""
+        self.roll_name_edit.setText(name)
+        self.roll_frames.set_value(frames)
+        self.roll_per_strip.set_value(per_strip)
+        self.roll_summary.setText(summary)
+        self.roll_summary.setVisible(bool(summary))
+
+    def roll_name(self) -> str:
+        return self.roll_name_edit.text().strip()
+
+    def show_roll(self, state: str):
+        """The job's state (a roll_job.State): the Roll scan buttons, and the Manual panel's, follow it."""
+        self.roll_state = State(state)
+        if self.roll_state in ROLL_IDLE:
+            self.roll_prompt = None
+            self.prompt_box.setVisible(False)
+        if self.roll_state not in ROLL_HELD:
+            self.roll_fault.setVisible(False)
+        self._update_buttons()
+
+    def show_roll_prompt(self, prompt):
+        """The job asks something (a roll_job.Prompt) and waits for Continue; None: nothing is asked."""
+        self.roll_prompt = prompt
+        self.prompt_box.setVisible(prompt is not None)
+        if prompt is not None:
+            self.prompt_label.setText(prompt.text)
+            self.prompt_detail.setText(prompt.detail)
+            self.prompt_detail.setVisible(bool(prompt.detail))
+            leader = prompt.kind == PromptKind.LEADER
+            self.leader_row.setVisible(leader)
+            if leader:
+                self.leader_used.set_value(prompt.leader_mm)
+            self.cancel_btn.setVisible(prompt.kind in ARM_PROMPTS)
+        self._update_buttons()
+
+    def show_roll_warning(self, text: str | None):
+        self.roll_warning.setText(text or "")
+        self.roll_warning.setVisible(bool(text))
+
+    def show_roll_fault(self, text: str | None):
+        """Why the scan paused on its own; it goes once the scan carries on or ends."""
+        self.roll_fault.setText(text or "")
+        self.roll_fault.setVisible(bool(text))
+
+    def offer_convert(self, frames: int):
+        """After Stop: "Convert the 14 frames scanned". 0 hides it."""
+        self.convert_btn.setText(convert_text(frames))
+        self.convert_btn.setVisible(frames > 0)
+
     def set_diagnostics_available(self, on: bool):
         self.diagnostics_btn.setEnabled(on)
 
@@ -589,14 +793,33 @@ class CapturePage(QWidget):
         if self.active:
             self.setFocus()                       # the arrows move the film again, not the box
 
+    @property
+    def roll_busy(self) -> bool:
+        """A roll scan is moving the film or taking pictures, not waiting for the user."""
+        return self.roll_state not in (*ROLL_IDLE, *ROLL_HELD) and self.roll_prompt is None
+
     def _update_buttons(self):
-        can_move = self.connected and not self.unverified and not self.moving and not self.estopped
+        busy = self.roll_busy
+        can_move = self.connected and not self.unverified and not self.moving and not self.estopped and not busy
         self.connect_btn.setEnabled(not self.connected and not self.connecting)
         self.reconnect_btn.setEnabled(self.lost and not self.connected and not self.connecting)
         self.reset_btn.setEnabled(self.connected and self.estopped)
         for b in self.jog_buttons.values():
             b.setEnabled(can_move)
         self.advance_btn.setEnabled(can_move)
-        self.capture_btn.setEnabled(self.camera_ready and not self.capturing and not self.moving)
+        self.capture_btn.setEnabled(self.camera_ready and not self.capturing and not self.moving and not busy)
         self.stop_btn.setEnabled(self.connected and not self.estopped)
         self.estop_btn.setEnabled(self.connected)
+
+        state = self.roll_state
+        idle, held = state in ROLL_IDLE, state in ROLL_HELD
+        self.start_roll_btn.setEnabled(idle and self.connected and self.camera_ready and not self.unverified
+                                       and not self.estopped and not self.moving and not self.capturing)
+        for w in (self.roll_name_edit, self.roll_frames, self.roll_per_strip):
+            w.setEnabled(idle)
+        self.pause_roll_btn.setText("Resume" if held else "Pause")
+        self.pause_roll_btn.setToolTip("Carry on scanning" if held else "Pause once the frame under way is done")
+        self.pause_roll_btn.setEnabled((held and self.roll_prompt is None) or (busy and state != State.ARM))
+        self.stop_roll_btn.setEnabled(not idle)
+        self.retake_btn.setEnabled(state in (State.SETTLE, State.CAPTURE, State.SAVED, State.PAUSE))
+        self.continue_btn.setEnabled(self.roll_prompt is not None and not self.moving)

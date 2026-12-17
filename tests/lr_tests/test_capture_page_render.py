@@ -16,13 +16,17 @@ from PySide6.QtWidgets import QComboBox, QPushButton, QWidget
 import support
 from lobster_roll.camera.base import APERTURE, ISO, SHUTTER, WHITE_BALANCE
 from lobster_roll.camera.simulated import SimulatedCamera
+from lobster_roll.capture.roll_job import RollSpec
+from lobster_roll.capture.roll_scan import advance_summary
 from lr_tests.test_manual_mode import Harness, wait_until
 
 SHOT = support.ROOT / "docs" / "img" / "capture-tab.png"
 
 BUTTONS = ("captureConnect", "captureReconnect", "captureReset", "copyDiagnostics",
            "jogBack10", "jogBack1", "jogForward1", "jogForward10",
-           "advanceFrame", "captureFrame", "openInConvert", "stopFilm", "emergencyStop")
+           "advanceFrame", "captureFrame", "openInConvert", "stopFilm", "emergencyStop",
+           "startRollScan", "pauseRollScan", "stopRollScan", "retakeFrame", "rollContinue", "rollCancel",
+           "convertScanned", "resumeRoll")
 CONTROLS = (SHUTTER, APERTURE, ISO, WHITE_BALANCE)
 
 
@@ -48,6 +52,7 @@ class CapturePageRenderTest(Harness):
         self.manual.camera.stop_live_view()                      # type: ignore[union-attr]
         support.pump(0.1)                                        # the last frame in flight lands
         self.page.say("Robolobster connected: firmware 0.1.0.", 0)   # the same line on every run
+        self.page.show_roll_fields("Roll_012", 36, 6, advance_summary(RollSpec("Roll_012")))   # as RollScan fills it
 
         names = {w.objectName() for w in self.page.findChildren(QPushButton)}
         self.assertEqual(set(BUTTONS) - names, set(), "missing buttons")

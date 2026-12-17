@@ -194,6 +194,18 @@ stateDiagram-v2
   follows.
 - **End.** The job stops at the frame count the user set (default 36), or on Stop. With no film
   sensor it cannot find the end of the film; the frame-detection stub says so when it is chosen.
+- **The panel.** `lobster_roll/capture/roll_scan.py` (`RollScan`) runs the Capture page's Roll scan
+  panel: roll name (suggested as the next `Roll_NNN` in the Output folder), frame count
+  (`capture/roll_frames`, default 36), frames per strip (the selected format's, shared with
+  Settings › Frame advance) and a one-line frame-advance summary; Start Roll Scan, Pause/Resume, Stop
+  and Retake Frame; the job's questions with Continue (and Cancel before the film moves). One job at a
+  time. While a job moves the film or takes a picture and is not waiting for the user, the Manual
+  panel's moves and Capture Frame are off. Status messages go to the status bar; progress goes to the
+  page's own `RollProgress`, under the panel. The window's `roll_progress` belongs to DumbConvert.
+- **Hand-off.** At DONE, `handoff.hand_over(main_window, folder, name)` calls `add_rolls([folder])`,
+  then `rename_group(main_window.group, name)` (the roll's own name, not the dated folder's), then
+  `set_tab(0)`. DumbConvert's analysis ("Analysing the roll…") follows by itself. After Stop the
+  panel offers "Convert the 14 frames scanned", which calls the same function.
 
 ## Platform policy
 

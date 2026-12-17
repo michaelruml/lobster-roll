@@ -164,6 +164,13 @@ class FrameAdvancePanel(QObject):
         if s.film_changes(old, name):
             show_film_parts_check(self.parent_widget)
 
+    def reload(self):
+        """Show the saved values again (the Capture page's Roll scan panel changes frames per strip)."""
+        self.distance.set_value(s.preset_pitch_mm(self.format))
+        self.frames.set_value(s.preset_frames_per_strip(self.format))
+        self.leader.set_value(s.leader_mm())
+        self._refresh()
+
     def _distance_set(self, mm: float):
         s.set_preset_pitch_mm(self.format, mm)
         self._refresh()

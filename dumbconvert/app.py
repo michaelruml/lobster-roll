@@ -5002,6 +5002,8 @@ class MainWindow(QMainWindow):
         from lobster_roll.capture.roll_job import ResumeOffer   # Resume Roll, once offer_restore() is done
         self.capture_resume = ResumeOffer(self.capture_page, self, self.capture_manual)
         self.capture_resume.schedule()
+        from lobster_roll.capture.roll_scan import RollScan    # Roll scan; a finished roll goes to Convert
+        self.capture_roll = RollScan(self.capture_page, self, self.capture_manual, self.capture_resume)
         self.main_stack.addWidget(self.capture_page)
         plate_lay.insertWidget(0, self.tab_buttons[4])
         sep = QFrame()                                # the save icon: part of the bar, after a hairline

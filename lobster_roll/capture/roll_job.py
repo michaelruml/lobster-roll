@@ -22,9 +22,13 @@ Nothing blocks the GUI thread and nothing polls.
   plus the leader plus half a frame (`strip.load_move_mm`), so every later frame position includes the
   leader. A roll is one long strip or several cut strips of `frames_per_strip` frames each; after the
   last frame of a strip the film is moved out (`strip.eject_move_mm`) and the job comes back here.
-- per frame: `SETTLE` (`settle_s`, 0.5-1 s, on the device clock; the exposure is read back and the
-  strategy looks at the live view after a move) -> `CAPTURE` -> `SAVED` (the RAW is on disk: only now
-  can the film move) -> `ADVANCE` (the strategy's distance) -> the next `SETTLE`.
+- per frame: `SETTLE` (`settle_s`, 0.5-1 s, on the device clock; the exposure is read back; with live
+  view on, `FRESH_LIVE_FRAMES` frames taken after the film stopped arrive, and after a move the
+  "image did not move" check (`motion_check`) and the strategy look at them) -> `CAPTURE` -> `SAVED`
+  (the RAW is on disk: only now can the film move) -> `ADVANCE` (the strategy's distance) -> the next
+  `SETTLE`. The device rounds every move to whole steps and says by how much (`moved_mm`); what a
+  move fell short by is added to the next one on the strip, so the frames do not drift along a long
+  strip.
 - `DONE` after the frame count the user set (default 36). There are no film sensors, so the end of the
   film is never found by itself; `STOPPED` after Stop.
 - `PAUSE`: Pause waits for the step under way to end. `FAULT`: a lost link, a refused or cut-short move,
@@ -55,7 +59,7 @@ import re
 import shutil
 import threading
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -63,6 +67,7 @@ from typing import Any
 from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
 
 from lobster_roll import DEVICE_NAME, prefs
+from lobster_roll.advance import motion_check
 from lobster_roll.advance import strategy as s
 from lobster_roll.advance.strip import (
     StripCheck,
@@ -86,6 +91,7 @@ from lobster_roll.device.clock import Clock, RealClock
 __all__ = [
     "DEFAULT_FRAMES",
     "DEFAULT_SETTLE_S",
+    "FRESH_LIVE_FRAMES",
     "LOCKED_CONTROLS",
     "ROLL_DIR_KEY",
     "ROLL_ACTIVE_KEY",
@@ -124,6 +130,10 @@ STATE_VERSION = 1
 
 DEFAULT_FRAMES = 36
 DEFAULT_SETTLE_S = 0.7                   # vibration dies down; the spec allows 0.5-1 s
+# Live frames the job waits for after a move before it compares the picture: up to three can predate the
+# stop (one on its way to the GUI, one waiting, one being drawn), so the fourth is surely after it.
+FRESH_LIVE_FRAMES = 4
+LIVE_WAIT_MS = 2000                      # live view that sends no frames is not waited on longer
 CORRECTION_CONFIDENCE = 0.5              # a detector's offset below this confidence is ignored
 CORRECTION_MIN_MM = 0.05                 # less than this is not worth a move
 FALLBACK_MAX_MOVE_MM = 200.0             # when the device has not said its own limit
@@ -376,8 +386,9 @@ class RollJob(QObject):
 
     `device` and `camera` give the Robolobster client and the `CameraWorker` when asked (Manual mode
     owns both). `strategy` defaults to the spec's; `frame_check(before, after)` compares the live view
-    before and after each move (the "image did not move" check) and returns a `Correction` whose verdict
-    pauses the job. `clock` is the device's unless given; `settle_s` is how long the film rests.
+    before and after each move and returns a `Correction` whose verdict pauses the job; it defaults to
+    `motion_check.check` (the "image did not move" check). `clock` is the device's unless given;
+    `settle_s` is how long the film rests.
     """
 
     state_changed = Signal(str)
@@ -410,7 +421,7 @@ class RollJob(QObject):
         self._device = device
         self._camera_source = camera
         self.strategy = strategy or spec.make_strategy()
-        self.frame_check = frame_check
+        self.frame_check = motion_check.check if frame_check is None else frame_check
         self._clock = clock
         self.settle_s = DEFAULT_SETTLE_S if settle_s is None else settle_s
         self.state = State.IDLE
@@ -431,6 +442,8 @@ class RollJob(QObject):
         self._retake_requested = False
         self._moving = False
         self._target = 0                  # the frame a move under way brings to the gate (0: none)
+        self._requested_mm = 0.0          # how far that move was asked to go
+        self._carry_mm = 0.0              # what the last move fell short by (step rounding): added to the next
         self._capturing: Path | None = None   # the stem awaited from the camera
         self._capture_test = False
         self._readback: dict[str, str] | None = None
@@ -442,6 +455,9 @@ class RollJob(QObject):
         self._said_detection = False
         self._live_before: Any = None
         self._live: Any = None
+        self._live_fresh = 0              # live frames received since the film last stopped
+        self._live_gave_up = False        # live view sent nothing for LIVE_WAIT_MS this SETTLE
+        self._live_timer = False          # that wait is armed
 
         self._device_result.connect(self._on_device_result)
 
@@ -698,7 +714,7 @@ class RollJob(QObject):
         self._strip_leader = leader
         self._say("Bringing the first frame to the gate…")
         move = load_move_mm(leader, self.spec.pitch_mm)
-        self._moving_to(self.roll.next_frame)
+        self._moving_to(self.roll.next_frame, move)
         self._run("load", lambda c: (c.zero(), self._move(c, move))[1], moving=True)
 
     def _continue_at_settle(self) -> None:
@@ -712,6 +728,7 @@ class RollJob(QObject):
         self._say(f"Scanning frame {k} of {self.spec.frames}…")
         self._settled = False
         self._readback = None
+        self._live_gave_up = self._live_timer = False
         self._awaiting_controls = True
         self._camera.refresh_controls()
         clock = self._clock_now()
@@ -719,7 +736,7 @@ class RollJob(QObject):
         self._run("settle", lambda c: clock.sleep(settle), needs_device=False)
 
     def _settle_part_done(self) -> None:
-        if self.state != State.SETTLE or not self._settled or self._readback is None:
+        if self.state != State.SETTLE or not self._settled or self._readback is None or self._live_wanted():
             return
         changed = {n: (self._readback.get(n), v) for n, v in self.roll.exposure.items() if self._readback.get(n) != v}
         if changed:
@@ -731,12 +748,37 @@ class RollJob(QObject):
         self._after_move = False
         self._capture(self.roll.gate_frame)
 
+    def _live_wanted(self) -> bool:
+        """Live view is on and has not sent `FRESH_LIVE_FRAMES` frames since the film stopped: wait for
+        them (`_on_live_frame` carries on), but no longer than `LIVE_WAIT_MS`."""
+        if (self._live_fresh >= FRESH_LIVE_FRAMES or self._live_gave_up
+                or not getattr(self._camera, "live_view_running", False)):
+            return False
+        if not self._live_timer:
+            self._live_timer = True
+            step = self._step
+            QTimer.singleShot(LIVE_WAIT_MS, self, lambda: self._live_timeout(step))
+        return True
+
+    def _live_timeout(self, step: int) -> None:
+        if step != self._step or self.state != State.SETTLE or self._live_fresh >= FRESH_LIVE_FRAMES:
+            return
+        log.warning("live view sent %d frames in %d ms; the frame is taken without looking",
+                    self._live_fresh, LIVE_WAIT_MS)
+        self._live_gave_up = True
+        self._settle_part_done()
+
+    def _fresh_live(self) -> Any:
+        """The newest live frame if it was taken after the film stopped, else None."""
+        return self._live if self._live_fresh >= FRESH_LIVE_FRAMES else None
+
     def _check_move(self) -> bool:
         """What the live view says after a move: a jam or no film pauses; an offset is corrected once."""
+        after = self._fresh_live()
         corrections = []
         if self.frame_check is not None:
-            corrections.append(self.frame_check(self._live_before, self._live))
-        corrections.append(self.strategy.after_move(self._live))
+            corrections.append(self.frame_check(self._live_before, after))
+        corrections.append(self.strategy.after_move(after))
         for c in corrections:
             if c is None:
                 continue
@@ -750,7 +792,7 @@ class RollJob(QObject):
                 self._corrected = True
                 mm = c.offset_mm
                 self._enter(State.ADVANCE)
-                self._moving_to(self.roll.gate_frame)
+                self._moving_to(self.roll.gate_frame, mm)
                 self._run("advance", lambda cl, mm=mm: self._move(cl, mm), moving=True)
                 return False
             if c.reason and not self._said_detection:
@@ -803,16 +845,16 @@ class RollJob(QObject):
             last = k >= self.spec.frames
             self._say("Moving the strip out…")
             move = eject_move_mm(in_strip, frames, self.spec.pitch_mm)
-            self._moving_to(0)
+            self._moving_to(0, move)
             self._run("done" if last else "eject", lambda c: self._move(c, move), moving=True)
             return
         self._enter(State.ADVANCE)
         context = s.AdvanceContext(frame=k + 1, frame_in_strip=in_strip + 1, frames_per_strip=frames,
                                    leader_mm=self._strip_leader)
-        mm = self.strategy.next_move_mm(context)
-        self._live_before = self._live
+        mm = self.strategy.next_move_mm(context) + self._carry_mm
+        self._live_before = self._fresh_live()
         self._corrected = False
-        self._moving_to(k + 1)
+        self._moving_to(k + 1, mm)
         self._run("advance", lambda c: self._move(c, mm), moving=True)
 
     # --- Results from the device thread -----------------------------------------------------------
@@ -839,6 +881,9 @@ class RollJob(QObject):
             return
         if what in ("load", "advance", "eject", "done"):
             self.roll.gate_frame = self._target    # the move ended where it was meant to: that frame is in the gate
+            self._live_fresh = 0                   # live frames from here on show where it stopped
+            if isinstance(result, p.DoneEvent):
+                self._carry_mm = self._requested_mm - result.moved_mm
         if self._stop_requested:
             self._finish_stopped()
             return
@@ -884,6 +929,8 @@ class RollJob(QObject):
 
     def _after_position(self) -> None:
         self._needs_position = False
+        self._after_move = False          # the user has centred the frame: nothing to check against
+        self._carry_mm = 0.0              # and the film stands where it should
         k = self.roll.gate_frame
         if k <= self.frames_saved:        # that frame is already on disk: the film moves on from it
             self._save()
@@ -891,9 +938,11 @@ class RollJob(QObject):
         else:
             self._settle()
 
-    def _moving_to(self, frame: int) -> None:
-        """A move starts: until it ends the film's position is unknown (saved as gate_frame 0)."""
+    def _moving_to(self, frame: int, mm: float) -> None:
+        """A move of `mm` starts: until it ends the film's position is unknown (saved as gate_frame 0)."""
         self._target = frame
+        self._requested_mm = mm
+        self._live_fresh = 0
         self.roll.gate_frame = 0
         self._save()
 
@@ -928,6 +977,9 @@ class RollJob(QObject):
 
     def _on_live_frame(self, image: Any) -> None:
         self._live = image
+        self._live_fresh += 1
+        if self._live_fresh == FRESH_LIVE_FRAMES and self.state == State.SETTLE:
+            self._settle_part_done()
 
     def _on_captured(self, path: Path) -> None:
         awaited = self._capturing
@@ -1128,19 +1180,22 @@ class RollJob(QObject):
 
     @staticmethod
     def _move(client: RobolobsterClient, mm: float) -> p.DoneEvent | p.StoppedEvent:
-        """Move `mm`, in pieces no longer than the device takes at once. Blocks until the film stops."""
+        """Move `mm`, in pieces no longer than the device takes at once. Blocks until the film stops.
+        The `done` returned has the pieces' `moved_mm` added up (each rounded to whole steps)."""
         limits = client.limits
         cap = float(limits.max_move_mm) if limits is not None else FALLBACK_MAX_MOVE_MM
-        left = mm
+        left, moved = mm, 0.0
         end: p.DoneEvent | p.StoppedEvent | None = None
         while abs(left) > 1e-6:
             piece = max(-cap, min(cap, left))
             end = client.move_mm(piece).wait()
             if isinstance(end, p.StoppedEvent):
                 return end
+            moved += end.moved_mm
             left -= piece
-        assert end is not None
-        return end
+        if end is None:                   # nothing to move
+            return p.DoneEvent(ref=1, moved_mm=0.0, pos_mm=client.pos_mm or 0.0)
+        return replace(end, moved_mm=moved)
 
     @staticmethod
     def _device_text(e: BaseException) -> str:
@@ -1205,7 +1260,7 @@ class ResumeOffer(QObject):
             return None
         assert folder is not None and state is not None
         self.folder, self.state = folder, state
-        text = resumable_text(state.spec.name, max(1, state.gate_frame or state.next_frame))
+        text = resumable_text(state.spec.name, min(state.next_frame, state.spec.frames))
         self.page.show_resumable(text)
         bar = getattr(self.main_window, "statusBar", None)
         if bar is not None:

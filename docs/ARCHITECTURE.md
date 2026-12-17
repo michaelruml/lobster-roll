@@ -21,7 +21,7 @@ releases can be merged often.
 | `lobster_roll/device/` | The link to Robolobster: the transport (pyserial), `RobolobsterClient` (the only code that knows the protocol) and the `Clock` it waits on (`RealClock`, or `VirtualClock` in tests). `open_device()` is how the app gets its client: the in-process simulator with `LOBSTER_ROLL_SIMULATE=1`, else the first Robolobster on USB ([DEVELOPMENT.md](DEVELOPMENT.md)). | Lobster Roll. |
 | `lobster_roll/camera/` | The camera interface and its backends: libgphoto2 (through `vendor/negpy-capture`) and a simulated camera. macOS-only code goes in `lobster_roll/camera/macos*`. | Lobster Roll. |
 | `lobster_roll/capture/` | The Capture tab, Manual mode, the Roll scan job, and `handoff.hand_over()`, which gives a finished roll to DumbConvert. | Lobster Roll. |
-| `lobster_roll/advance/` | Frame-advance strategies: how far to move the film to the next frame (fixed pitch, corrected from the camera image, and so on), the per-format presets, the strip and leader rules, and Settings › Frame advance (`settings_panel`), which saves the chosen strategy, format and leader. Manual mode's Advance One Frame moves by the chosen format's distance. | Lobster Roll. |
+| `lobster_roll/advance/` | Frame-advance strategies: how far to move the film to the next frame (fixed pitch, corrected from the camera image, and so on), the per-format presets, the strip and leader rules, the "image did not move" check (`motion_check`), and Settings › Frame advance (`settings_panel`), which saves the chosen strategy, format and leader. Manual mode's Advance One Frame moves by the chosen format's distance. | Lobster Roll. |
 | `lobster_roll/calibration/` | Film mm per step for each nip, the trim between them, backlash, and the wizards that measure them. | Lobster Roll. |
 | `lobster_roll/sim/` | `SimRobolobster`: a simulated Robolobster that speaks the same protocol as the firmware, with a hidden film truth and scriptable faults (`inject`). Runs in-process for tests and with `LOBSTER_ROLL_SIMULATE=1` (`SimTransport`, which can be closed and opened again like a cable), or as a TCP server with `python -m lobster_roll.sim --tcp 5555 [--fault …]` (`SimServer`), reached as `socket://localhost:5555`. | Lobster Roll. |
 | `protocol/` | The versioned Robolobster protocol: the spec, JSON Schemas and golden message examples. Firmware, client and simulator are all tested against it. | Lobster Roll. |
@@ -157,7 +157,7 @@ stateDiagram-v2
   PAUSE --> SETTLE: Resume
   CAPTURE --> FAULT: camera error
   ADVANCE --> FAULT: lost link, stopped move
-  SETTLE --> FAULT: jam, no film, exposure changed
+  SETTLE --> FAULT: image did not move, jam, no film, exposure changed
   FAULT --> SETTLE: Resume, hello, frame confirmed
   PAUSE --> STOPPED: Stop
   FAULT --> STOPPED: Stop
@@ -177,7 +177,16 @@ stateDiagram-v2
   strip set in Settings. After a strip's last frame `eject_move_mm()` moves it out past the second
   section and the job asks for the next one.
 - **Order.** The film moves only after `captured` reports the RAW on disk. Each move is split into
-  pieces the device accepts (`max_move_mm`).
+  pieces the device accepts (`max_move_mm`). The device rounds each move to whole steps and reports
+  the move it made (`moved_mm`); the job adds what a move fell short by to the next one, so frames do
+  not drift along a 36-frame strip.
+- **"Image did not move."** With no film sensors, the device reports `done` even when the film jammed.
+  `lobster_roll/advance/motion_check.py` compares the live view from before a frame-to-frame move with
+  the live view after it. Both are made grey and shrunk to 64 px across. If their mean difference is
+  under 1 % (estimated), the job goes to FAULT with "The image did not move…". It is `RollJob`'s
+  default `frame_check`. With live view on, SETTLE also waits for four live frames taken after the film
+  stopped, at most 2 s; up to three earlier ones can still be in the pipeline. Without live view
+  there is nothing to compare, and no verdict.
 - **Folder.** `<Output>/<YYYY-MM-DD>_<RollName>/` holds `<RollName>_F01.<raw>` … and nothing else
   at the top level, apart from `superseded/` (earlier takes of retaken frames), `liveview/` (the test
   still) and `.roll.json`. The Output folder is `capture/roll_dir` (default
@@ -185,13 +194,18 @@ stateDiagram-v2
 - **State.** `.roll.json` (the spec, the files saved, the frame in the gate, the locked exposure) is
   written atomically, as a temp file renamed over the old one, at every step. During a move the
   frame in the gate is saved as 0 (unknown). `capture/roll_active` names the roll not finished yet.
-- **Faults and resume.** A lost link, a move that ended early, a camera error, a changed exposure
-  or a strategy verdict (`jam`, `no film`) puts the job in FAULT with one sentence. Resume runs
+- **Faults and resume.** A lost link, a move that ended early, a camera error, a changed exposure,
+  an image that did not move or a strategy verdict (`jam`, `no film`) puts the job in FAULT with one sentence. Resume runs
   `hello` again and asks the user to confirm which frame is centred in the gate, or to load the
   strip again if the fault came while one was being loaded. After an app restart, `ResumeOffer`
   waits until DumbConvert's `offer_restore()` dialog has closed, then shows "Roll_012 can be resumed
-  at frame 14." in the status bar and a Resume Roll button on the Capture page. No second dialog
+  at frame 14." (the next frame to scan) in the status bar and a Resume Roll button on the Capture page. No second dialog
   follows.
+- **Tests.** `tests/lr_tests/test_roll_scan.py` runs whole rolls on `SimRobolobster` and
+  `SimulatedCamera`, which share one `FilmTruth`, on a `VirtualClock`. It covers one strip across the
+  hand-over, six cut strips and one 36-frame strip, a 6×7 strip with a leader, the strip-length rules,
+  a jam, a disconnect, an app restart, a retake, a non-RAW test still, and the hand-off to the real
+  window. Each frame's position comes from the film truth, not from the job.
 - **End.** The job stops at the frame count the user set (default 36), or on Stop. With no film
   sensor it cannot find the end of the film; the frame-detection stub says so when it is chosen.
 - **The panel.** `lobster_roll/capture/roll_scan.py` (`RollScan`) runs the Capture page's Roll scan

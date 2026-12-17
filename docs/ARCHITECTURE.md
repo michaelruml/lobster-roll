@@ -97,7 +97,13 @@ flowchart LR
   flat field, retakes, live-view images) goes into a subfolder, because every image directly in
   the folder becomes a frame.
 - **Threads.** Camera and serial work run on their own threads and never call the NegPy engine;
-  rendering stays on DumbConvert's existing pools.
+  rendering stays on DumbConvert's existing pools. The camera runs in
+  `lobster_roll/capture/camera_worker.py`: a `CameraWorker` (`QObject`) on its own `QThread` owns
+  the one open `Camera`. The GUI calls its methods (`open`, `start_live_view`, `set_control`,
+  `capture`, ...), which only queue work, and gets the results back as signals (`live_frame(QImage)`,
+  `controls_changed(dict)`, `captured(Path)`, `error(str)`, `claimed(str)`). Live view is
+  latest-frame-only: one frame at a time is on its way to the screen, newer ones replace the one
+  waiting, so a fast body never builds a queue behind a slow paint.
 
 ## Film path
 

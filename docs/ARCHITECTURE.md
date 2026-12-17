@@ -70,7 +70,9 @@ flowchart LR
   simulator server (`socket://`), Wokwi (`rfc2217://`) and the in-process simulator used by tests
   (`loop://`). Only the URL differs. The protocol is defined in `protocol/`; the firmware, the
   client and the simulator are each tested against its golden messages.
-- **Camera.** The UI talks to one camera interface. The gphoto backend wraps
+- **Camera.** The UI talks to one camera interface, `Camera` in `lobster_roll/camera/base.py`
+  (live view as JPEG bytes through a callback, the five controls, blocking RAW capture, typed
+  errors), and finds cameras through its backend registry. The gphoto backend wraps
   `negpy_capture.gphoto` (libgphoto2: live view, exposure settings, RAW stills). The simulated
   camera stands in for it in tests and on a Mac with no camera attached.
 - **Hand-off to Convert.** A Roll scan writes its frames into one roll folder, named so that

@@ -25,6 +25,10 @@ sees the simulator's deadlines too.
 
 `moved_mm` and `pos_mm` are rounded to whole drive steps of the first section (SPEC §5.2), so at the
 built-in calibration of 102.2 steps per mm a 38 mm move reports 38.004.
+
+`inject(kind, **params)` scripts the faults of FAULTS (Autolobster §2.3); `clear()` removes them. The
+ones that take `at_mm` fire that many mm of commanded travel into the running motion (or the next one
+when none runs); without `at_mm` they fire at once.
 """
 
 from __future__ import annotations
@@ -42,7 +46,7 @@ from lobster_roll.device import protocol as p
 from lobster_roll.device.clock import Clock, RealClock, VirtualClock
 from lobster_roll.device.transport import LoopbackTransport, Transport, TransportError
 
-__all__ = ["FilmTruth", "SimRobolobster", "TruthSegment"]
+__all__ = ["FAULTS", "FilmTruth", "SimRobolobster", "TruthSegment"]
 
 log = logging.getLogger("lobster_roll.sim")
 
@@ -60,6 +64,27 @@ STEPS_PER_MM = 102.2  # half-steps per mm of film at the built-in calibration (L
 DEFAULT_MM_PER_STEP = 1 / STEPS_PER_MM
 SECTION_X = (-101.5, 101.5)  # the two transport sections, mm from the gate centre (203.0 mm apart)
 CHUNK_MM = 0.05  # film truth is integrated in steps of at most this much commanded travel
+
+# The faults `inject` takes. There is no e-stop button on the hardware (e-stop is a host command only),
+# so there is no button fault.
+FAULTS = (
+    "disconnect",
+    "reset",
+    "jam",
+    "slip",
+    "stall",
+    "timeout",
+    "slow",
+    "garbage",
+    "long_line",
+    "busy",
+    "film_end",
+)
+TRIGGERED = ("disconnect", "reset", "jam", "film_end")  # the faults that take `at_mm`
+BOOT_REASONS = ("por", "wdt", "brownout", "sw")
+MOTION_CMDS = (p.Move.CMD, p.Advance.CMD, p.Tension.CMD)
+GARBAGE = b'{"ev":"done","ref":\xff\xfe not json\n'
+LONG_LINE = b'{"ev":"log","level":"info","msg":"' + b"x" * 600 + b'"}\n'  # over the 512-byte cap
 
 DEFAULT_SETTINGS: dict[str, p.ConfigValue] = {
     "pitch_mm": None,
@@ -140,6 +165,7 @@ class FilmTruth:
     slip_rate: float = 0.0  # fraction of every film move lost to slip, 0 ... 1
     follows: Literal["upstream", "downstream"] = "upstream"  # which section the film follows when both hold it
     jammed: bool = False
+    lost_steps: list[float] = field(default_factory=lambda: [0.0, 0.0])  # steps each motor will still lose (stall)
     section_x: tuple[float, float] = SECTION_X
     segments: list[TruthSegment] = field(default_factory=list)
 
@@ -179,6 +205,15 @@ class FilmTruth:
         """Where frame n (1 = the first frame) is centred, in mm from the leading edge."""
         return self.leader_mm + (n - 0.5) * self.pitch_mm
 
+    def in_gate(self) -> bool:
+        """Whether there is film (or leader) in the gate at all; False shows the camera an empty gate."""
+        return self.trailing_edge_mm <= 0.0 <= self.leading_edge_mm
+
+    def run_out(self) -> None:
+        """The end of the film: the strip's tail leaves the second section, so no section holds it and the
+        gate is empty. Later moves turn the rollers but move nothing."""
+        self.leading_edge_mm = max(self.leading_edge_mm, self.section_x[1] + self.length_mm + 1.0)
+
     def frame_at_gate(self) -> float:
         """The frame number centred in the gate now; 1.5 is half-way between frames 1 and 2."""
         return (self.film_offset_mm() - self.leader_mm) / self.pitch_mm + 0.5
@@ -186,12 +221,18 @@ class FilmTruth:
     def drive(self, steps: tuple[float, float], direction: int) -> float:
         """Turn each section's motor by `steps` (signed) while the film travels in `direction`.
 
-        Returns how far the film moved. Each motor first takes up its gearbox play; the film moves only
-        while a section holds it, following the one `follows` names when both do.
+        Returns how far the film moved. A stalled motor first loses its `lost_steps`; each motor then
+        takes up its gearbox play; the film moves only while a section holds it, following the one
+        `follows` names when both do.
         """
         roller = [0.0, 0.0]
         for i in (0, 1):
-            play = self._play[i] + steps[i] * self.mm_per_step[i]
+            turned = steps[i]
+            if self.lost_steps[i] > 0 and turned:
+                lost = min(self.lost_steps[i], abs(turned))
+                self.lost_steps[i] -= lost
+                turned -= math.copysign(lost, turned)
+            play = self._play[i] + turned * self.mm_per_step[i]
             if play > self.backlash_mm[i]:
                 roller[i], play = play - self.backlash_mm[i], self.backlash_mm[i]
             elif play < 0:
@@ -315,6 +356,30 @@ class _Motion:
     def net_mm(self, t: float) -> float:
         return sum(leg.direction * leg.progress(t) for leg in self.legs if leg.kind == "move")
 
+    def travel_mm(self, t: float) -> float:
+        """Commanded travel so far, every leg counted forward: rises from 0 over the whole motion."""
+        return sum(leg.progress(t) for leg in self.legs)
+
+    def time_at(self, mm: float) -> float | None:
+        """When `travel_mm` reaches `mm`, or None when the motion ends before it does."""
+        lo, hi = self.legs[0].t0, self.end
+        if self.travel_mm(hi) < mm:
+            return None
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if self.travel_mm(mid) < mm else (lo, mid)
+        return hi
+
+
+@dataclass
+class _Armed:
+    """A fault waiting to fire `at_mm` into a motion: the one with `ref`, or the next one (None)."""
+
+    kind: str
+    at_mm: float
+    params: dict[str, object]
+    ref: int | None = None
+
 
 # --- The simulator --------------------------------------------------------------------------------
 
@@ -359,6 +424,14 @@ class SimRobolobster:
 
         self.outbox: list[p.Message] = []  # what the device sent while no transport is attached
         self._sink: Callable[[bytes], None] | None = None
+        self._link: Transport | None = None
+
+        # Injected faults (inject / clear)
+        self._armed: list[_Armed] = []
+        self._ignored: set[str] = set()  # timeout: commands never answered
+        self._busy_left: int | None = 0  # busy: motion commands still to refuse (None: all)
+        self._delay_s = 0.0  # slow: every line out waits this long
+        self._delayed: list[tuple[float, bytes]] = []  # (send at, line), in order
         self._booted = False
         self._closing = threading.Event()
         self._wake = threading.Event()
@@ -422,6 +495,7 @@ class SimRobolobster:
         """
         with self._lock:
             self._sink = transport.write_line
+            self._link = transport
             if not self._booted:
                 self._booted = True
                 self._emit(p.BootEvent(reason="por"))
@@ -454,6 +528,7 @@ class SimRobolobster:
         with self._lock:
             if self._sink == transport.write_line:
                 self._sink = None
+                self._link = None
             if dtr and self._motion is not None:
                 self._tick()
                 self._halt(self.clock.now(), "disconnect", p.State.IDLE)
@@ -517,6 +592,169 @@ class SimRobolobster:
                 raise TimeoutError("the motion did not end")
             self.advance(min(0.25, max(1e-6, self._motion.end - clock.now())), keepalive)
 
+    # --- Fault injection ------------------------------------------------------------------------
+
+    def inject(self, kind: str, **params: object) -> None:
+        """Inject one fault of FAULTS (Autolobster §2.3):
+
+        - `disconnect(at_mm=None)`: the cable is pulled. The link closes (the host's next read or write
+          raises) and a running motion stops at once, as on a DTR drop. `serve` again to reconnect.
+        - `reset(reason="wdt", at_mm=None)`: the device restarts and sends `boot`. A running motion
+          ends without `done` or `stopped`; position, `zeroed` and the e-stop or fault are lost, the
+          settings (non-volatile) are kept.
+        - `jam(at_mm=None)`: the film stops moving; the device keeps stepping and reports `done`.
+          Stays until `clear("jam")`.
+        - `slip(rate)`: the film moves `1 - rate` of what the rollers do. `clear("slip")` ends it.
+        - `stall(steps, section=None)`: lost steps, as a 28BYJ-48 overrun: the motor of `section`
+          (0: first, 1: second, None: both) turns `steps` half-steps less than commanded.
+        - `timeout(cmd)`: requests `cmd` are read (they count for the keep-alive) but neither run nor
+          answered, until `clear("timeout")`.
+        - `slow(ms)`: every line the device sends waits `ms` first, in order, until `clear("slow")`.
+        - `garbage(data=GARBAGE)`: these bytes are sent as they are (no "\\n" added).
+        - `long_line`: one line over the 512-byte cap is sent.
+        - `busy(count=1)`: the next `count` motion commands (None: all, until `clear("busy")`) are
+          refused with `BUSY`, as if a motion were running.
+        - `film_end(at_mm=None)`: the film runs out: its tail leaves the second section, the gate is
+          empty and later moves move nothing, while the device still reports `done`.
+        """
+        with self._lock:
+            self._tick()
+            if kind not in FAULTS:
+                raise ValueError(f"unknown fault {kind!r}; known: {', '.join(FAULTS)}")
+            log.info("fault injected: %s %s", kind, params)
+            if kind in TRIGGERED:
+                at_mm = params.pop("at_mm", None)
+                self._check_params(kind, params, optional=("reason",) if kind == "reset" else ())
+                if params.get("reason", "wdt") not in BOOT_REASONS:
+                    raise ValueError(f"reset reason must be one of {', '.join(BOOT_REASONS)}")
+                if at_mm is not None:
+                    if not isinstance(at_mm, int | float) or at_mm < 0:
+                        raise ValueError("at_mm must be a number >= 0")
+                    m = self._motion
+                    armed = _Armed(kind, float(at_mm), params, None if m is None else m.ref)
+                    fires_at = None if m is None else m.time_at(armed.at_mm)
+                    if fires_at is None or fires_at > self.clock.now():
+                        self._armed.append(armed)
+                        self._wake.set()
+                        return
+                self._fire(kind, params, self.clock.now())
+            elif kind == "slip":
+                self._check_params(kind, params, ("rate",))
+                rate = params["rate"]
+                if not isinstance(rate, int | float) or not 0 <= rate <= 1:
+                    raise ValueError("slip rate must be 0 ... 1")
+                self.film.slip_rate = float(rate)
+            elif kind == "stall":
+                self._check_params(kind, params, ("steps",), ("section",))
+                count, section = params["steps"], params.get("section")
+                if not isinstance(count, int | float) or count <= 0:
+                    raise ValueError("stall steps must be a number > 0")
+                if section not in (None, 0, 1):
+                    raise ValueError("stall section must be 0, 1 or None")
+                for i in (0, 1) if section is None else (section,):
+                    self.film.lost_steps[i] += float(count)
+            elif kind == "timeout":
+                self._check_params(kind, params, ("cmd",))
+                cmd = params["cmd"]
+                if cmd not in p.REQUEST_TYPES:
+                    raise ValueError(f"timeout: unknown command {cmd!r}")
+                self._ignored.add(str(cmd))
+            elif kind == "slow":
+                self._check_params(kind, params, ("ms",))
+                ms = params["ms"]
+                if not isinstance(ms, int | float) or ms < 0:
+                    raise ValueError("slow ms must be a number >= 0")
+                self._delay_s = ms / 1000
+            elif kind == "busy":
+                count = params.pop("count", 1)
+                self._check_params(kind, params)
+                if count is not None and (not isinstance(count, int) or count < 1):
+                    raise ValueError("busy count must be a whole number >= 1, or None")
+                self._busy_left = None if count is None else (self._busy_left or 0) + count
+            else:  # garbage, long_line
+                data = params.pop("data", GARBAGE) if kind == "garbage" else LONG_LINE
+                self._check_params(kind, params)
+                if not isinstance(data, bytes):
+                    raise ValueError("garbage data must be bytes")
+                if self._link is None:
+                    raise RuntimeError(f"{kind} needs a transport: serve() the simulator first")
+                self._send(data, raw=True)
+
+    def clear(self, kind: str | None = None) -> None:
+        """Remove injected faults: all of them, or those of one kind. A jam or a slip ends, an armed
+        fault no longer fires; a disconnect, reset or film end that already happened stays."""
+        with self._lock:
+            if kind is not None and kind not in FAULTS:
+                raise ValueError(f"unknown fault {kind!r}")
+            every = kind is None
+            self._armed = [a for a in self._armed if not (every or a.kind == kind)]
+            if every or kind == "jam":
+                self.film.jammed = False
+            if every or kind == "slip":
+                self.film.slip_rate = 0.0
+            if every or kind == "stall":
+                self.film.lost_steps = [0.0, 0.0]
+            if every or kind == "timeout":
+                self._ignored.clear()
+            if every or kind == "slow":
+                self._delay_s = 0.0
+            if every or kind == "busy":
+                self._busy_left = 0
+        self._wake.set()
+
+    @staticmethod
+    def _check_params(
+        kind: str, params: dict[str, object], required: tuple[str, ...] = (), optional: tuple[str, ...] = ()
+    ) -> None:
+        extra = set(params) - set(required) - set(optional)
+        if extra:
+            raise TypeError(f"{kind}: unexpected parameter(s) {', '.join(sorted(extra))}")
+        missing = [n for n in required if n not in params]
+        if missing:
+            raise TypeError(f"{kind}: missing parameter(s) {', '.join(missing)}")
+
+    def _fire(self, kind: str, params: dict[str, object], t: float) -> None:
+        """A triggered fault happens at `t`. Holds _lock; the motion is synced up to `t`."""
+        log.info("fault %s at %.3f s", kind, t)
+        if kind == "disconnect":
+            link, self._link, self._sink = self._link, None, None
+            self._delayed.clear()
+            if self._motion is not None:
+                self._halt(t, "disconnect", p.State.IDLE, emit=False)
+            if link is not None:
+                try:
+                    link.close()
+                except Exception as e:  # a socket may already be gone
+                    log.debug("closing the link: %s", e)
+        elif kind == "reset":
+            self._reboot(t, str(params.get("reason", "wdt")))
+        elif kind == "jam":
+            self.film.jammed = True
+        else:  # film_end
+            self.film.run_out()
+
+    def _reboot(self, t: float, reason: str) -> None:
+        """Restart: RAM is lost, the settings in non-volatile storage are kept."""
+        m = self._motion
+        if m is not None:
+            self._sync(t)
+            self._motion = None
+            self._drop_armed(m.ref)
+        self._delayed.clear()  # the output buffer goes with the restart
+        self.state = p.State.IDLE
+        self.fault = None
+        self._pos = 0.0
+        self.zeroed = False
+        self._loaded = [1, 1]
+        self._boot_at = self._last_rx = t
+        log.info("restarted (%s)", reason)
+        self._emit(p.BootEvent(reason=reason))
+
+    def _drop_armed(self, ref: int) -> None:
+        for a in [a for a in self._armed if a.ref == ref]:
+            log.info("fault %s at %g mm did not fire: motion %d ended first", a.kind, a.at_mm, ref)
+            self._armed.remove(a)
+
     # --- Requests -------------------------------------------------------------------------------
 
     def handle_line(self, line: bytes) -> None:
@@ -532,6 +770,10 @@ class SimRobolobster:
             except p.ProtocolError as e:
                 reply: p.Reply = e.reply()
             else:
+                if req.CMD in self._ignored:
+                    log.info("fault timeout: %s %s not answered", req.CMD, req.id)
+                    self._tick()
+                    return
                 reply = self._dispatch(req, after)
             self._emit(reply)
             for msg in after:
@@ -602,7 +844,12 @@ class SimRobolobster:
         """The state checks every motion command shares, in SPEC §7's order."""
         if not self.pinmap_verified:
             return _error(req_id, p.ErrorCode.NOT_CONFIGURED, "the transport wiring is not verified")
-        return self._state_refused(req_id)
+        refused = self._state_refused(req_id)
+        if refused is None and self._busy_left != 0:
+            if self._busy_left is not None:
+                self._busy_left -= 1
+            return _error(req_id, p.ErrorCode.BUSY, "a move is running (injected)")
+        return refused
 
     def _state_refused(self, req_id: int) -> p.ErrorReply | None:
         if self.state == p.State.ESTOP:
@@ -710,6 +957,9 @@ class SimRobolobster:
             limit_at=now + duration * self.time_limit_factor + self.time_limit_extra_s,
         )
         self.state = p.State.MOVING
+        for a in self._armed:
+            if a.ref is None:
+                a.ref = ref
         log.debug("%s %d: %s mm, %d leg(s), eta %d ms", cmd, ref, moved, len(legs), reply.eta_ms)
         return reply
 
@@ -788,16 +1038,23 @@ class SimRobolobster:
 
     # --- Motion over time -----------------------------------------------------------------------
 
-    def _next_due(self) -> tuple[float, str] | None:
-        """The earliest thing the running motion waits for: its end, a keep-alive lapse, the time limit."""
+    def _next_due(self) -> tuple[float, str, _Armed | None] | None:
+        """The earliest thing due: the running motion's end, a keep-alive lapse, its time limit or an
+        armed fault, or a delayed line to send."""
+        due: list[tuple[float, str, _Armed | None]] = []
         m = self._motion
-        if m is None:
-            return None
-        due = [(m.end, "end")]
-        if m.stop_reason != "host_timeout":
-            due.append((self._last_rx + KEEPALIVE_LAPSE_S, "keepalive"))
-        due.append((m.limit_at, "time_limit"))
-        return min(due, key=lambda d: d[0])
+        if m is not None:
+            due.append((m.end, "end", None))
+            if m.stop_reason != "host_timeout":
+                due.append((self._last_rx + KEEPALIVE_LAPSE_S, "keepalive", None))
+            due.append((m.limit_at, "time_limit", None))
+            for a in self._armed:
+                at = m.time_at(a.at_mm) if a.ref == m.ref else None
+                if at is not None:
+                    due.append((at, "fault", a))
+        if self._delayed:
+            due.append((self._delayed[0][0], "send", None))
+        return min(due, key=lambda d: d[0]) if due else None
 
     def _tick(self) -> None:
         """Handle everything due by now, in time order, and bring the film truth up to now."""
@@ -806,15 +1063,23 @@ class SimRobolobster:
             due = self._next_due()
             if due is None or due[0] > now:
                 break
-            at, what = due
+            at, what, armed = due
             if what == "end":
                 self._finish(at)
             elif what == "keepalive":
                 log.warning("no line from the host for %.1f s during a motion", KEEPALIVE_LAPSE_S)
                 self._sync(at)
                 self._ramp_down(at, "host_timeout")
-            else:
+            elif what == "time_limit":
                 self._halt(at, "timeout", p.State.FAULT, fault=p.ErrorCode.TIMEOUT)
+            elif what == "fault":
+                assert armed is not None
+                self._armed.remove(armed)
+                self._sync(at)
+                self._fire(armed.kind, armed.params, at)
+            else:
+                _, line = self._delayed.pop(0)
+                self._write(line, raw=True)
         self._sync(now)
 
     def _sync(self, t: float) -> None:
@@ -884,6 +1149,7 @@ class SimRobolobster:
         self._sync(t)
         self._record_loaded(m, t)
         self._motion = None
+        self._drop_armed(m.ref)
         reason = m.stop_reason
         moved = m.moved_mm if reason is None else self._round_steps(m.net_mm(t))
         self._pos = self._round_steps(m.start_pos + moved)
@@ -908,6 +1174,7 @@ class SimRobolobster:
         self._cut(t, None)
         self._record_loaded(m, t)
         self._motion = None
+        self._drop_armed(m.ref)
         moved = self._round_steps(m.net_mm(t))
         self._pos = self._round_steps(m.start_pos + moved)
         self.state = state
@@ -923,14 +1190,29 @@ class SimRobolobster:
     # --- Output ---------------------------------------------------------------------------------
 
     def _emit(self, msg: p.Message) -> None:
-        sink = self._sink
-        if sink is None:
+        if self._sink is None:
             self.outbox.append(msg)
             return
+        self._send(p.encode(msg))
+
+    def _send(self, line: bytes, raw: bool = False) -> None:
+        """Send a line now, or after the `slow` delay (in order). `raw`: the bytes as they are."""
+        if self._delay_s > 0 or self._delayed:
+            self._delayed.append((self.clock.now() + self._delay_s, line if raw else line.rstrip(b"\n") + b"\n"))
+            self._wake.set()
+            return
+        self._write(line, raw)
+
+    def _write(self, line: bytes, raw: bool) -> None:
+        link, sink = self._link, self._sink
+        if sink is None or link is None:
+            log.debug("not sent (no link): %r", line[:120])
+            return
         try:
-            sink(p.encode(msg))
+            write_raw = getattr(link, "write_raw", None) if raw else None
+            (write_raw or sink)(line)
         except TransportError as e:
-            log.debug("not sent (%s): %r", e, msg)
+            log.debug("not sent (%s): %r", e, line[:120])
 
 
 def _error(req_id: int, code: p.ErrorCode, msg: str) -> p.ErrorReply:

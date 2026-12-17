@@ -60,6 +60,7 @@ class CapturePageRenderTest(Harness):
         self.assertEqual({f"control_{n}" for n in CONTROLS} - boxes, set(), "missing camera settings")
         self.assertIsNotNone(self.page.findChild(QWidget, "liveView"))
 
+        support.pump(0.2)                                        # the column's layout settles (the badge)
         image = self.host.grab().toImage()
         self.assertEqual((image.width(), image.height()), (1200, 800))
         save_if_changed(image, SHOT)

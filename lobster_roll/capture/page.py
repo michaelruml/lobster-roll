@@ -420,6 +420,7 @@ class CapturePage(QWidget):
         text.addWidget(self.version_label)
         self.link_badge = _Tinted("warn", wrap=False, badge=True)
         self.link_badge.setObjectName("simulatedBadge")
+        self.link_badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)   # never squeezed
         self.link_badge.setVisible(False)               # show_link_kind(): a simulator or QEMU only
         text.addWidget(self.link_badge, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addLayout(text)

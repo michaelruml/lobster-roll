@@ -70,7 +70,10 @@ and exits (0 when it answered, 1 when not) without starting Qt:
 `client.simulated` is true when the device's `hello` reports a `hw` containing `sim`: the
 simulator sends `SIM`, in process and over TCP. The protocol has no field for it, and real hardware
 (`AIO-A`, ...) and the firmware in QEMU (`CONFIG_ROBOLOBSTER_HW_REV`, `AIO-A` by default) never
-contain `sim`.
+contain `sim`. `lobster_roll.capture.manual.link_kind(client)` builds on it for the Capture page's
+badge: `"simulator"`, `"qemu"` (a `socket://` device that is not a simulator) or None, shown by
+`CapturePage.show_link_kind()` as the Simulated Robolobster badge or "Robolobster firmware in QEMU",
+in the window title too ([SIMULATOR.md](SIMULATOR.md#the-launchers-and-the-badge)).
 
 **The firmware in QEMU.** Start it with `tools/run_qemu.sh` (it serves the `uart` build on
 `socket://localhost:5555`; see [firmware/README.md](../firmware/README.md#qemu)), then:

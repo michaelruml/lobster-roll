@@ -21,9 +21,13 @@
   session, recovery file and log in its own `Lobster Roll` folder, apart from an installed DumbConvert.
 - **Cameras:** which bodies work, the USB mode each brand needs, and what to do when macOS holds the
   camera: [docs/CAMERAS.md](docs/CAMERAS.md).
-- **Without hardware:** `LOBSTER_ROLL_SIMULATE=1 .venv/bin/python -m lobster_roll` runs the app on the
-  simulated Robolobster, and `--device socket://localhost:5555` connects it to a simulator or the
-  firmware in QEMU served on that port; see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+- **Without hardware:** double-click `run-lobster-roll-sim.command` (or
+  `LOBSTER_ROLL_SIMULATE=1 .venv/bin/python -m lobster_roll`) to run the app on the simulated
+  Robolobster. `run-robolobster-sim.command` serves a simulator with its Simulator window on port 5555,
+  and `--device socket://localhost:5555` connects the app to it, or to the firmware in QEMU served on
+  that port. A **Simulated Robolobster** badge on the Capture page and in the window title says when
+  the app is not on a real Robolobster; see [docs/SIMULATOR.md](docs/SIMULATOR.md) and
+  [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 - **Checks:** with `requirements-dev.txt` installed, `.venv/bin/ruff check .` lints everything outside
   `vendor/`, and `.venv/bin/pyright` type-checks Lobster Roll's own code (`lobster_roll/` and
   `tests/lr_tests/`, see `pyrightconfig.json`).

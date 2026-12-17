@@ -68,6 +68,7 @@ __all__ = [
     "advance_pitch_mm",
     "build_settings_row",
     "default_manual_dir",
+    "link_kind",
     "manual_dir",
     "next_stem",
     "set_manual_dir",
@@ -186,6 +187,20 @@ def _sentence(text: str) -> str:
 
 def refusal_text(e: DeviceCommandError) -> str:
     return _REFUSED.get(e.code) or _sentence(f"The {DEVICE_NAME} refused: {e.reply.msg or e.code}")
+
+
+def link_kind(client: RobolobsterClient | None) -> str | None:
+    """What answered hello, for the page's badge: `"simulator"` (its `hw` names the simulator, in process
+    or over TCP), `"qemu"` (any other device at a socket:// address: a real Robolobster is on a USB serial
+    port, see `lobster_roll.simulated_camera`) or None (a real Robolobster, or nothing connected yet)."""
+    if client is None or client.info is None:
+        return None
+    if client.simulated:
+        return "simulator"
+    url = getattr(client.transport, "url", None)
+    if isinstance(url, str) and url.strip().lower().startswith("socket://"):
+        return "qemu"
+    return None
 
 
 # --- Manual mode ----------------------------------------------------------------------------------
@@ -406,6 +421,7 @@ class ManualMode(QObject):
         self.page.show_connected(hello)
         client = self.client
         self.page.show_simulator_available(self.simulator is not None and client is not None and client.simulated)
+        self.page.show_link_kind(link_kind(client))
         if status.state == p.State.ESTOP:
             self.page.show_estop(True)
         elif status.state == p.State.FAULT:

@@ -5,7 +5,7 @@
     page.set_active(False)              # any other tab: its keys off again
 
 Left, the live view; right, four panels built like DumbConvert's own: Robolobster (the link and its
-state, Calibrate…, Check Calibration…, Copy Diagnostics… and, with a simulator only, Simulator…), Camera (the body and its exposure), Roll scan (name, frames, strips; Start, Pause, Stop, Retake;
+state, the Simulated Robolobster badge with a simulator, Calibrate…, Check Calibration…, Copy Diagnostics… and, with a simulator only, Simulator…), Camera (the body and its exposure), Roll scan (name, frames, strips; Start, Pause, Stop, Retake;
 the job's questions with a Continue button; its own `RollProgress` under the panel) and Manual (move the
 film, advance one frame, capture one, then open it in Convert).
 
@@ -46,14 +46,14 @@ from PySide6.QtWidgets import (
 
 from dumbconvert import app as dc
 from dumbconvert.exif_panel import ChevronCombo
-from lobster_roll import DEVICE_NAME
+from lobster_roll import APP_NAME, DEVICE_NAME
 from lobster_roll.advance import strategy as s
 from lobster_roll.advance.settings_panel import NumberField
 from lobster_roll.camera.base import APERTURE, ISO, SHUTTER, WHITE_BALANCE, Control
 from lobster_roll.capture.roll_job import PromptKind, State
 
-__all__ = ["CONTROL_ROWS", "JOGS", "CapturePage", "EstopButton", "JogButton", "LiveView", "connected_text",
-           "convert_text", "moved_text"]
+__all__ = ["CONTROL_ROWS", "JOGS", "LINK_BADGES", "CapturePage", "EstopButton", "JogButton", "LiveView",
+           "connected_text", "convert_text", "moved_text"]
 
 #: The jog buttons, left to right: (object name, film travel in mm, key). Negative is back.
 JOGS = (
@@ -77,6 +77,18 @@ ESTOP_NOTE = "Emergency stop is on. Reset to carry on."
 UNVERIFIED_NOTE = f"This {DEVICE_NAME} has not been set up yet. Moves are disabled."
 UNCALIBRATED_NOTE = "Not calibrated yet. Use Calibrate… for accurate frame spacing."
 STATUS_MS = 5000                         # how long a status message stays
+
+#: What answered hello when it is not a real Robolobster, for `CapturePage.show_link_kind()`:
+#: kind -> (badge on the page, its tooltip, what the window title adds in brackets).
+LINK_BADGES = {
+    "simulator": (f"Simulated {DEVICE_NAME}",
+                  f"{APP_NAME} is connected to a simulator, not to a real {DEVICE_NAME}.",
+                  f"simulated {DEVICE_NAME}"),
+    "qemu": (f"{DEVICE_NAME} firmware in QEMU",
+             f"{APP_NAME} is connected to the {DEVICE_NAME} firmware running in QEMU, an emulator: "
+             "nothing moves and there is no film.",
+             f"{DEVICE_NAME} firmware in QEMU"),
+}
 ROLL_FRAMES_MAX = 999
 
 # Roll scan states, as the page groups them
@@ -204,16 +216,21 @@ class EstopButton(dc.FadeButton):
 
 
 class _Tinted(QLabel):
-    """A label in one of the theme's colours (`"warn"`, `"danger"`), kept when the theme changes."""
+    """A label in one of the theme's colours (`"warn"`, `"danger"`), kept when the theme changes.
+    `badge`: drawn as a small outlined tag in that colour (the Simulated Robolobster badge)."""
 
-    def __init__(self, token: str, wrap: bool = True):
+    def __init__(self, token: str, wrap: bool = True, badge: bool = False):
         super().__init__()
         self.token = token
+        self.badge = badge
         self.setWordWrap(wrap)
         self._recolour()
 
     def _recolour(self):
-        css = f"color: {dc.COLORS[self.token]}; font-size: 12px;"
+        colour = dc.COLORS[self.token]
+        css = f"color: {colour}; font-size: 12px;"
+        if self.badge:
+            css += f" font-weight: 600; border: 1px solid {colour}; border-radius: 4px; padding: 1px 6px;"
         if self.styleSheet() != css:
             self.setStyleSheet(css)
 
@@ -326,6 +343,8 @@ class CapturePage(QWidget):
         self.lost = False                 # the link was lost: Reconnect is offered
         self.unverified = False
         self.calibrated = True
+        self.link_kind: str | None = None   # show_link_kind(): "simulator", "qemu" or None
+        self._plain_title: str | None = None   # the window title before show_link_kind() added to it
         self.estopped = False
         self.moving = False
         self.camera_ready = False
@@ -399,6 +418,10 @@ class CapturePage(QWidget):
         self.version_label.setObjectName("rollSub")
         text.addWidget(self.link_label)
         text.addWidget(self.version_label)
+        self.link_badge = _Tinted("warn", wrap=False, badge=True)
+        self.link_badge.setObjectName("simulatedBadge")
+        self.link_badge.setVisible(False)               # show_link_kind(): a simulator or QEMU only
+        text.addWidget(self.link_badge, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addLayout(text)
         self.estop_label = _Tinted("danger")
         self.estop_label.setText(ESTOP_NOTE)
@@ -688,9 +711,26 @@ class CapturePage(QWidget):
         """Whether the connected Robolobster is a simulator the Simulator window can open on."""
         self.simulator_btn.setVisible(on)
 
+    def show_link_kind(self, kind: str | None):
+        """What answered hello: `"simulator"`, `"qemu"` (keys of `LINK_BADGES`) or None for a real
+        Robolobster. A simulator or QEMU gets its badge on the page and its words in the window title."""
+        badge = LINK_BADGES.get(kind) if kind else None
+        self.link_kind = kind if badge else None
+        self.link_badge.setText(badge[0] if badge else "")
+        self.link_badge.setToolTip(badge[1] if badge else "")
+        self.link_badge.setVisible(badge is not None)
+        window = self.window()
+        if window is self:
+            return
+        if self._plain_title is None:
+            self._plain_title = window.windowTitle() or APP_NAME
+        window.setWindowTitle(f"{self._plain_title} ({badge[2]})" if badge else self._plain_title)
+
     def show_disconnected(self, lost: bool = True):
         """The link is closed. `lost`: it broke (unplugged, timed out), so Reconnect is offered."""
         self.simulator_btn.setVisible(False)
+        if self.link_kind is not None:
+            self.show_link_kind(None)
         self.connected, self.connecting, self.moving = False, False, False
         self.lost = lost
         self.link_label.setText("Disconnected" if lost else "Not connected")

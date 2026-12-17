@@ -5,6 +5,25 @@ simulated camera looks at it. This page is for playing with the simulator and fo
 against it. For connecting the app to a device by address, see
 [DEVELOPMENT.md](DEVELOPMENT.md#connecting-by-address---device).
 
+## The launchers and the badge
+
+Two files in the repository's top folder start the simulators with a double-click in Finder:
+
+- `run-lobster-roll-sim.command` starts Lobster Roll on the in-process simulator
+  (`LOBSTER_ROLL_SIMULATE=1`). Its **Simulator** menu has *Show Simulator…*, which opens the
+  Simulator window on that simulator.
+- `run-robolobster-sim.command` starts a simulator on TCP port 5555 with its Simulator window
+  (`python -m lobster_roll.sim --gui --tcp 5555`) and prints the address to give the app:
+  `.venv/bin/python -m lobster_roll --device socket://localhost:5555`.
+
+Whenever the app is connected to a simulator, in process or over TCP, the Capture page shows a
+**Simulated Robolobster** badge under the firmware line, with the tooltip "Lobster Roll is connected to
+a simulator, not to a real Robolobster.", and the window title reads "Lobster Roll (simulated
+Robolobster)". A real Robolobster never gets the badge. The firmware in QEMU is not a simulator: it
+gets "Robolobster firmware in QEMU" in the same place instead (any device at a `socket://` address
+whose `hello` does not name the simulator; a real Robolobster is on a USB serial port). The badge
+goes when the link closes.
+
 ## Serving the simulator over TCP
 
 ```sh

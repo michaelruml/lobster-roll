@@ -11,6 +11,7 @@ so it runs the `product` firmware's code paths, coils included.
 | `diagram.json` | `board-esp32-s3-devkitc-1`, chips `nip1` (GPIO 1/2/4/5 → IN1..IN4) and `nip2` (GPIO 10/11/12/13), logic analyser `la` on D0..D7 = those eight GPIOs in that order |
 | `chips/uln2003-28byj48.chip.c` / `.chip.json` | The custom chip: source and pinout |
 | `chips/uln2003-28byj48.chip.wasm` | The compiled chip, committed so the project runs without wokwi-cli; rebuild it after editing the `.c` |
+| `scenarios/smoke.yaml` | The smoke scenario for wokwi-cli: boot, `hello`, a 10 mm move, an e-stop, a keep-alive fault, coils off after each (see *Scenarios*) |
 
 ## Build
 
@@ -42,7 +43,53 @@ Its logic is unit-tested on the host with the firmware's own half-step sequence
   conformance suite) connects to `rfc2217://localhost:4000`.
 - **CLI:** `WOKWI_CLI_TOKEN=… wokwi-cli firmware/wokwi --timeout 60000 --vcd-file coils.vcd`. The
   simulation runs in Wokwi's cloud and needs a token (free Community plan for open source: 50 CI
-  minutes per 30 days).
+  minutes per 30 days). With the smoke scenario, see *Scenarios*.
+
+## Scenarios
+
+`scenarios/smoke.yaml` drives the firmware over its serial port and checks the coil lines. From the
+repository root:
+
+```sh
+WOKWI_CLI_TOKEN=… wokwi-cli firmware/wokwi --timeout 30000 --scenario scenarios/smoke.yaml \
+  --vcd-file coils.vcd --serial-log-file serial.log
+python tools/check_vcd.py coils.vcd --serial-log serial.log
+```
+
+| Step | Sends | Waits for | Then |
+|---|---|---|---|
+| Boot | | `"ev":"boot"` | |
+| Handshake | `hello` (id 1) | `"device":"Robolobster"` | |
+| 1. Move | `move` 10 mm (id 2), a `ping` every 400 ms | `"ev":"done"` | all eight coil GPIOs low (`expect-pin`, 50 ms later) |
+| 2. E-stop | `move` 50 mm (id 7), two pings, `estop` at 1 s | `"ev":"estop"`, the `stopped` event | coils low; `status` says `ESTOP`, `drive` `off`; `reset` |
+| 3. Keep-alive | `move` 50 mm (id 13), no pings | `"reason":"host_timeout"`, `"code":"HOST_TIMEOUT"` | coils low; `status` says `FAULT`, `drive` `off` |
+
+A `wait-serial` only matches output that arrives after it starts (the simulation pauses between
+steps), so no reply or event may fall due during a `delay`; the scenario's header works out the
+timing. `wokwi-cli` parses and validates the scenario before it connects, so a bad step key or a
+delay without units fails even without a valid token.
+
+`tools/check_vcd.py` then reads the logic analyser's VCD (channels `nip1_IN1`..`nip2_IN4`, or
+`D0`..`D7`) and checks each of the three motions:
+
+- **sequence:** each nip steps forward along `components/stepper`'s half-step table, one place at a
+  time, with no phase error;
+- **count:** each nip's half-steps within ±1 of the plan for the motion's net move, taken from the
+  `moved_mm` of the `done` and `stopped` events in the serial log (without `--serial-log`, only the
+  first motion's 10 mm is known: `--expect 10,?,?`). At the defaults 10 mm is 1022 half-steps on the
+  first nip and 1035 on the second, which leads by `lead_pct` and starts `pretension_mm` early;
+- **coils off:** all eight lines low within 50 ms of the last half-step, and still low at the end.
+
+It decodes a state once the lines have been still for 50 µs (`--settle-us`), well above a pattern
+write at any simulated CPU clock and well below the 250 µs step tick. Its tests
+(`tests/lr_tests/test_check_vcd.py`) feed it traces written the way `rl_hal` and the executor write
+the lines, and check the scenario file against wokwi-cli's step keys.
+
+**Status 2026-12-17: neither has run against Wokwi** (no token, see *Which serial port carries the
+protocol*). The first run may need: the `uart` fallback if no `boot` arrives, `cpuFrequency` if the
+moves time out, and a larger `settleUs` on the chips if their console shows phase errors that
+`check_vcd.py` does not (the chip decodes after 5 µs, which a slow simulated CPU can exceed between
+two line writes).
 
 ## The custom chip: ULN2003 + 28BYJ-48
 

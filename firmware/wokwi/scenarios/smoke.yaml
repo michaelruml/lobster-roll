@@ -1,0 +1,123 @@
+# Smoke test of the Robolobster firmware in Wokwi (firmware/wokwi/README.md § Scenarios).
+#
+#   WOKWI_CLI_TOKEN=… wokwi-cli firmware/wokwi --timeout 30000 --scenario scenarios/smoke.yaml \
+#     --vcd-file coils.vcd --serial-log-file serial.log
+#   python tools/check_vcd.py coils.vcd --serial-log serial.log
+#
+# Three motions, each ending in a different state: a 10 mm move that ends in `done` (IDLE), a move
+# cut by `estop` (ESTOP), and a move the host stops pinging, which ends in the keep-alive fault
+# (FAULT, HOST_TIMEOUT). After each one all eight coil lines must be low: checked here with
+# expect-pin, and offline in the logic analyser's VCD by tools/check_vcd.py, which also counts each
+# nip's half-steps against the move.
+#
+# Timing. A wait-serial only sees output that arrives after it starts (the simulation pauses
+# between steps), so a reply or event must never be due during a `delay`. Every delay below is
+# simulated time:
+# - During motion the device needs a line at least every 1.5 s (SPEC §9; the host sends one every
+#   500 ms), so the 10 mm move gets a ping every 400 ms. Its profile takes 1967 ms at the defaults
+#   (6 mm/s, 20 mm/s²); `done` cannot come before about 1.94 s (the last half-step), so the pings
+#   stop at 1.6 s and the wait for `done` starts there. The keep-alive then runs to 3.1 s.
+# - The 50 mm moves take 8.6 s, so `estop` (at 1 s) and the keep-alive lapse (1.5 s after the move
+#   line, then a 0.3 s ramp down) always come first.
+# - The coils go off within one 2 ms motion-task period of the end of a motion (SPEC §9: within
+#   50 ms); each expect-pin round waits 50 ms first.
+name: Robolobster smoke
+version: 1
+author: Lobster Roll
+
+steps:
+  # --- Boot and handshake ------------------------------------------------------------------------
+  - name: boot event
+    wait-serial: '"ev":"boot"'
+  - name: hello
+    write-serial: |
+      {"id":1,"cmd":"hello","proto":"1.0","client":"Wokwi smoke"}
+  - wait-serial: '"device":"Robolobster"'
+
+  # --- 1. A 10 mm move to the end: done, IDLE, coils off --------------------------------------------
+  - name: move 10 mm
+    write-serial: |
+      {"id":2,"cmd":"move","mm":10}
+  - delay: 400ms
+  - write-serial: |
+      {"id":3,"cmd":"ping"}
+  - delay: 400ms
+  - write-serial: |
+      {"id":4,"cmd":"ping"}
+  - delay: 400ms
+  - write-serial: |
+      {"id":5,"cmd":"ping"}
+  - delay: 400ms
+  - write-serial: |
+      {"id":6,"cmd":"ping"}
+  - name: move done
+    wait-serial: '"ev":"done"'
+  - delay: 50ms
+  - name: coils off after done
+    expect-pin: {part-id: esp, name: "1", value: 0}
+  - expect-pin: {part-id: esp, name: "2", value: 0}
+  - expect-pin: {part-id: esp, name: "4", value: 0}
+  - expect-pin: {part-id: esp, name: "5", value: 0}
+  - expect-pin: {part-id: esp, name: "10", value: 0}
+  - expect-pin: {part-id: esp, name: "11", value: 0}
+  - expect-pin: {part-id: esp, name: "12", value: 0}
+  - expect-pin: {part-id: esp, name: "13", value: 0}
+
+  # --- 2. A move cut by estop: ESTOP, coils off ------------------------------------------------------
+  - name: move 50 mm
+    write-serial: |
+      {"id":7,"cmd":"move","mm":50}
+  - delay: 400ms
+  - write-serial: |
+      {"id":8,"cmd":"ping"}
+  - delay: 400ms
+  - write-serial: |
+      {"id":9,"cmd":"ping"}
+  - delay: 200ms
+  - name: estop
+    write-serial: |
+      {"id":10,"cmd":"estop"}
+  - wait-serial: '"ev":"estop"'
+  - wait-serial: '"reason":"estop"'
+  - delay: 50ms
+  - name: coils off in ESTOP
+    expect-pin: {part-id: esp, name: "1", value: 0}
+  - expect-pin: {part-id: esp, name: "2", value: 0}
+  - expect-pin: {part-id: esp, name: "4", value: 0}
+  - expect-pin: {part-id: esp, name: "5", value: 0}
+  - expect-pin: {part-id: esp, name: "10", value: 0}
+  - expect-pin: {part-id: esp, name: "11", value: 0}
+  - expect-pin: {part-id: esp, name: "12", value: 0}
+  - expect-pin: {part-id: esp, name: "13", value: 0}
+  - write-serial: |
+      {"id":11,"cmd":"status"}
+  - wait-serial: '"state":"ESTOP"'
+  - wait-serial: '"drive":"off"'
+  - name: reset
+    write-serial: |
+      {"id":12,"cmd":"reset"}
+  - wait-serial: '"state":"IDLE"'
+
+  # --- 3. A move the host stops pinging: keep-alive lapse, FAULT, coils off ----------------------
+  - name: move 50 mm, no keep-alive
+    write-serial: |
+      {"id":13,"cmd":"move","mm":50}
+  - wait-serial: '"reason":"host_timeout"'
+  - name: HOST_TIMEOUT fault
+    wait-serial: '"code":"HOST_TIMEOUT"'
+  - delay: 50ms
+  - name: coils off in FAULT
+    expect-pin: {part-id: esp, name: "1", value: 0}
+  - expect-pin: {part-id: esp, name: "2", value: 0}
+  - expect-pin: {part-id: esp, name: "4", value: 0}
+  - expect-pin: {part-id: esp, name: "5", value: 0}
+  - expect-pin: {part-id: esp, name: "10", value: 0}
+  - expect-pin: {part-id: esp, name: "11", value: 0}
+  - expect-pin: {part-id: esp, name: "12", value: 0}
+  - expect-pin: {part-id: esp, name: "13", value: 0}
+  - write-serial: |
+      {"id":14,"cmd":"status"}
+  - wait-serial: '"state":"FAULT"'
+  - wait-serial: '"drive":"off"'
+  # A stretch of idle trace after the last motion, so the VCD shows the coils staying off.
+  - delay: 200ms

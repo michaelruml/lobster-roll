@@ -161,6 +161,9 @@ driver inputs (GPIO 1/2/4/5 and 10/11/12/13) that counts half-steps and reports 
 8-channel logic analyser on the same lines (VCD export). The serial port is offered as
 `rfc2217://localhost:4000`. Running it needs the VS Code extension or wokwi-cli with a
 `WOKWI_CLI_TOKEN`; see `wokwi/README.md`, which also records which serial port carries the protocol.
+The smoke scenario `wokwi/scenarios/smoke.yaml` (boot, `hello`, a 10 mm move, an e-stop, a
+keep-alive fault) records the coil lines as VCD, and `tools/check_vcd.py` checks the half-step
+counts and sequence and that the coils are off after each motion (`wokwi/README.md` § Scenarios).
 
 ## CI
 

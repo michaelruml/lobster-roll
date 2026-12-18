@@ -45,7 +45,7 @@ from lobster_roll.advance.strip import strip_length_mm
 from lobster_roll.camera.base import Capability, CameraInfo
 from lobster_roll.capture.camera_worker import CameraWorker, Opener
 from lobster_roll.capture.page import CapturePage, moved_text
-from lobster_roll.device import DeviceNotFoundError, open_device
+from lobster_roll.device import open_device
 from lobster_roll.device import protocol as p
 from lobster_roll.device.client import (
     DeviceCommandError,
@@ -53,9 +53,18 @@ from lobster_roll.device.client import (
     DeviceError,
     DeviceRebootedError,
     DeviceTimeoutError,
-    DeviceVersionError,
     Motion,
     RobolobsterClient,
+)
+from lobster_roll.messages import (
+    DISCONNECTED_STATUS,
+    DISCONNECTED_TOAST,
+    FAULT_NOTE,
+    connect_failed_text,
+    device_error_text,
+    fault_text,
+    refusal_text,
+    sentence,
 )
 
 __all__ = [
@@ -85,18 +94,6 @@ DEFAULT_PITCH_MM = PRESETS[DEFAULT_PRESET].pitch_mm     # 38 mm: 35 mm film, the
 STEM = "frame-"                           # single frames are frame-0001, frame-0002, ...
 DIGITS = 4
 
-DISCONNECTED_TOAST = f"{DEVICE_NAME} disconnected."
-DISCONNECTED_STATUS = f"{DEVICE_NAME} disconnected. Click Reconnect when it is plugged in again."
-FAULT_NOTE = f"The {DEVICE_NAME} stopped the film after a fault. Reset to carry on."
-
-# A refused request, by error code (SPEC §7), as the status bar says it.
-_REFUSED: dict[str, str] = {
-    p.ErrorCode.BUSY: "The film is still moving. Wait for it, or click Stop.",
-    p.ErrorCode.ESTOP: "Emergency stop is on. Reset to carry on.",
-    p.ErrorCode.FAULT: FAULT_NOTE,
-    p.ErrorCode.LIMIT: f"That is further than the {DEVICE_NAME} moves the film at once.",
-    p.ErrorCode.NOT_CONFIGURED: f"The {DEVICE_NAME} has not been set up yet, so it does not move the film.",
-}
 
 
 # --- Settings -------------------------------------------------------------------------------------
@@ -174,19 +171,6 @@ def build_settings_row(row: Callable[..., QLabel], lay, parent: QWidget) -> QPus
     about = row(lay, "Manual captures", "", choose_btn, tip=tip)
     show(about)
     return choose_btn
-
-
-def _sentence(text: str) -> str:
-    """A message as the status bar shows them: a capital first and a full stop last."""
-    text = text.strip()
-    if not text:
-        return text
-    text = text[0].upper() + text[1:]
-    return text if text.endswith((".", "!", "?", "…")) else text + "."
-
-
-def refusal_text(e: DeviceCommandError) -> str:
-    return _REFUSED.get(e.code) or _sentence(f"The {DEVICE_NAME} refused: {e.reply.msg or e.code}")
 
 
 def link_kind(client: RobolobsterClient | None) -> str | None:
@@ -354,17 +338,11 @@ class ManualMode(QObject):
             client = self._ensure_client()
             hello = client.connect()
             status = client.status()
-        except DeviceNotFoundError:
-            self._emit(self._connect_failed, f"No {DEVICE_NAME} found. Plug it in over USB, then click Connect.")
-            return
-        except DeviceVersionError as e:
-            self._emit(self._connect_failed, str(e))
-            return
         except DeviceError as e:
             if isinstance(e, DeviceDisconnectedError) and client is not None and not client.connected:
                 self.client = None                  # the port is gone: find the device again next time
                 client.close()
-            self._emit(self._connect_failed, _sentence(f"Could not connect to the {DEVICE_NAME}: {e}"))
+            self._emit(self._connect_failed, connect_failed_text(e))
             return
         self._pitch_on_device = None
         self._emit(self._connected, hello, status)
@@ -453,7 +431,7 @@ class ManualMode(QObject):
             self.page.show_estop(True)
         elif isinstance(ev, p.FaultEvent):
             self.page.show_estop(True, FAULT_NOTE)
-            self.page.say(FAULT_NOTE, 0)
+            self.page.say(fault_text(ev.code), 0)
         elif isinstance(ev, p.BootEvent) and self.page.connected and not self.page.connecting:
             self.page.show_disconnected(lost=False)
             self.page.say(f"The {DEVICE_NAME} restarted. Connecting again.")
@@ -506,13 +484,13 @@ class ManualMode(QObject):
             if result.reason == "stop":
                 self.page.say("Stopped the film.")
             elif result.reason in ("host_timeout", "timeout"):
-                self.page.say(_sentence(f"The film stopped: the move took too long ({result.reason.replace('_', ' ')})"))
+                self.page.say(fault_text(p.ErrorCode(result.reason.upper())))
         elif isinstance(result, DeviceCommandError):
             self.page.say(refusal_text(result))
         elif isinstance(result, DeviceRebootedError):
             self.page.say(f"The {DEVICE_NAME} restarted during the move. Check where the film is.")
         elif isinstance(result, DeviceTimeoutError):
-            self.page.say(f"The {DEVICE_NAME} stopped answering during the move.")
+            self.page.say(f"The {DEVICE_NAME} stopped answering during the move. Click Reconnect.")
         # A lost link (DeviceDisconnectedError) is told by _on_lost.
 
     def stop(self) -> None:
@@ -553,7 +531,7 @@ class ManualMode(QObject):
         except DeviceDisconnectedError:
             pass                                    # _on_lost tells
         except DeviceError as e:
-            self._emit(self._failed, _sentence(f"The {DEVICE_NAME} did not answer: {e}"))
+            self._emit(self._failed, device_error_text(e))
         return None
 
     def _on_estopped(self) -> None:
@@ -670,7 +648,8 @@ class ManualMode(QObject):
         try:
             folder.mkdir(parents=True, exist_ok=True)
         except OSError as e:
-            self.page.say(_sentence(f"Could not make the Manual folder {folder}: {e.strerror or e}"), 0)
+            self.page.say(sentence(f"Could not make the Manual folder {folder}: {e.strerror or e}")
+                          + " Choose another Manual folder in Settings.", 0)
             return
         self.page.set_capturing(True)
         self._capture_pending = True

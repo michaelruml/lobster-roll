@@ -233,6 +233,12 @@ class GphotoSession:
     def info(self) -> CameraInfo:
         return self._info
 
+    @property
+    def _failures(self) -> tuple[type[BaseException], ...]:
+        """What a driver call raises when the body stops answering: libgphoto2's own error, and the
+        driver's (it reopens a closed session on demand, which can fail as an open does)."""
+        return self._gp.GPhoto2Error, self._gphoto.GphotoError, self._gphoto.CameraUnavailable
+
     def open(self) -> None:
         gphoto = self._gphoto
         try:
@@ -283,10 +289,14 @@ class GphotoSession:
             with self._frame_lock:
                 self._on_frame = None
             raise LiveViewUnsupported(str(e)) from e
-        except self._gphoto.GphotoError as e:
+        except self._gphoto.CameraClaimedError as e:  # start() reopens a closed session
             with self._frame_lock:
                 self._on_frame = None
-            raise CameraUnavailable(str(e)) from e
+            raise macos_claim.claimed_error() from e
+        except self._failures as e:
+            with self._frame_lock:
+                self._on_frame = None
+            raise CameraUnavailable(f"Live view did not start ({e}).") from e
 
     def stop_live_view(self) -> None:
         with self._frame_lock:  # waits for a frame being delivered; none is delivered after this
@@ -361,7 +371,7 @@ class GphotoSession:
         try:
             with self._driver._lock:
                 return {name: self._read(name) for name in CONTROL_NAMES}
-        except self._gp.GPhoto2Error as e:
+        except self._failures as e:
             raise CameraUnavailable(f"The camera stopped answering ({e}).") from e
 
     def set_control(self, name: str, value: str) -> Control:
@@ -388,7 +398,7 @@ class GphotoSession:
                 else:
                     landed = self._driver._set_verified(prop, value)
                 after = self._read(name)
-        except self._gp.GPhoto2Error as e:
+        except self._failures as e:
             raise CameraUnavailable(f"The camera stopped answering ({e}).") from e
         if not landed or not _same(after.value, value):
             raise ControlRejected(f"The camera did not take {value} for its {label}; it still shows {after.value}.")
@@ -399,7 +409,14 @@ class GphotoSession:
 
         Returns False when the body has no settable daylight white balance; live view then keeps the
         camera's own. Only the preview changes: the scan is decoded on the film base, not this WB.
+        Raises CameraUnavailable when the body stops answering.
         """
+        try:
+            return self._set_neutral_live_view(on)
+        except self._failures as e:
+            raise CameraUnavailable(f"The camera stopped answering ({e}).") from e
+
+    def _set_neutral_live_view(self, on: bool) -> bool:
         with self._driver._lock:
             wb = self._read(WHITE_BALANCE)
             if not on:
@@ -429,6 +446,8 @@ class GphotoSession:
             ) from e
         except gphoto.GphotoError as e:
             raise CaptureFailed(f"The camera did not take the picture ({e}).") from e
+        except (gphoto.CameraUnavailable, self._gp.GPhoto2Error) as e:  # a closed session failed to reopen
+            raise CameraUnavailable(f"The camera stopped answering ({e}).") from e
         except OSError as e:
             raise CaptureFailed(f"The picture could not be saved in {out_dir} ({e}).") from e
 

@@ -46,6 +46,7 @@ from lobster_roll.camera import (
     CameraUnavailable,
 )
 from lobster_roll.camera import macos_claim
+from lobster_roll.messages import CAMERA_STOPPED, camera_error_text
 
 __all__ = ["LIVE_VIEW_WATCH_MS", "CameraWorker", "Opener"]
 
@@ -234,13 +235,13 @@ class CameraWorker(QObject):
             fn()
         except CameraClaimed as e:
             traffic.debug("%s: claimed: %s", call, e)
-            self.claimed.emit(str(e))
+            self.claimed.emit(camera_error_text(e))
         except CameraError as e:
             traffic.debug("%s: %s: %s", call, type(e).__name__, e)
-            self.error.emit(str(e))
+            self.error.emit(camera_error_text(e))
         except Exception as e:  # noqa: BLE001 — the worker thread must survive any one failed call
             log.exception("camera worker call failed")
-            self.error.emit(f"The camera stopped working ({e}). Click Reconnect.")
+            self.error.emit(CAMERA_STOPPED.format(e))
 
     def _require(self) -> Camera:
         if self._camera is None:

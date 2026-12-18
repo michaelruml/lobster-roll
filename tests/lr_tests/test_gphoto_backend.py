@@ -491,6 +491,50 @@ class CaptureTest(GphotoBackendTestCase):
         self.assertNotIsInstance(caught.exception, camera.NotRaw)
 
 
+class TypedErrorsTest(GphotoBackendTestCase):
+    """Every way the driver fails reaches the app as a CameraError, never as a library exception."""
+
+    def test_a_body_that_stops_answering_is_camera_unavailable(self):
+        session = self.open(nikon_d810())
+        session.get_controls()  # each control's property is looked up while the body still answers
+        with mock.patch.object(FakeCamera, "get_single_config", side_effect=sim.GPhoto2Error("I/O problem", -7)):
+            for name, call in (("get_controls", session.get_controls),
+                               ("set_control", lambda: session.set_control("iso", "100")),
+                               ("set_neutral_live_view", lambda: session.set_neutral_live_view(True))):
+                with self.subTest(name), self.assertRaises(camera.CameraUnavailable):
+                    call()
+
+    def test_a_session_that_cannot_reopen_is_camera_unavailable(self):
+        session = self.open(nikon_d810())
+        gphoto = gphoto_backend._driver()
+        for failure in (gphoto.GphotoError("could not open the camera"), gphoto.CameraUnavailable("no camera")):
+            with self.subTest(type(failure).__name__), \
+                    mock.patch.object(session._driver, "_require", side_effect=failure):
+                with self.assertRaises(camera.CameraUnavailable):
+                    session.get_controls()
+                with self.assertRaises(camera.CameraUnavailable):
+                    session.set_neutral_live_view(True)
+
+    def test_live_view_that_cannot_reopen_is_typed(self):
+        session = self.open(nikon_d810())
+        gphoto = gphoto_backend._driver()
+        for failure, expected in (
+            (gphoto.CameraClaimedError("claimed"), camera.CameraClaimed),
+            (gphoto.CameraUnavailable("no camera"), camera.CameraUnavailable),
+            (gphoto.GphotoError("could not open the camera"), camera.CameraUnavailable),
+        ):
+            with self.subTest(type(failure).__name__), mock.patch.object(session._driver, "start", side_effect=failure):
+                with self.assertRaises(expected):
+                    session.start_live_view(lambda _data: None)
+
+    def test_a_capture_on_a_session_that_cannot_reopen_is_camera_unavailable(self):
+        session = self.open(nikon_d810())
+        gphoto = gphoto_backend._driver()
+        with mock.patch.object(session._driver, "capture", side_effect=gphoto.CameraUnavailable("no camera")):
+            with self.assertRaises(camera.CameraUnavailable):
+                session.capture(self.tmp, "frame-01")
+
+
 class RegistryTest(unittest.TestCase):
     def test_module_exposes_the_backend(self):
         self.assertEqual(camera.get_backend("gphoto").name, "gphoto")

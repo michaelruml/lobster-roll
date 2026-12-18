@@ -87,6 +87,7 @@ from lobster_roll.device.client import (
     RobolobsterClient,
 )
 from lobster_roll.device.clock import Clock, RealClock
+from lobster_roll.messages import refusal_text
 
 __all__ = [
     "DEFAULT_FRAMES",
@@ -143,7 +144,8 @@ SHORT_STRIP_WARNING = "Short strip: the hand-over between the rollers has little
 TOO_SHORT = "This strip is too short to cross between the rollers."
 NOT_READY = f"Connect the {DEVICE_NAME} first."
 NO_CAMERA = "Connect a camera first."
-UNVERIFIED = f"This {DEVICE_NAME} has not been set up yet, so it cannot scan a roll."
+UNVERIFIED = (f"This {DEVICE_NAME} has not been set up yet, so it cannot scan a roll. Update its firmware to a "
+              "release, then click Reconnect.")
 NOT_RAW = ("The camera sent a JPEG or another non-RAW file. Set its image quality to RAW only "
            "(not RAW + JPEG), then try again.")
 NO_END_YET = "Without film sensors the end of the film is not found yet, so the scan stops after {n} frames."
@@ -507,7 +509,8 @@ class RollJob(QObject):
             (folder / SUPERSEDED).mkdir()
             (folder / LIVEVIEW).mkdir()
         except OSError as e:
-            self._refuse(f"Could not make the roll's folder {folder}: {e.strerror or e}.")
+            self._refuse(f"Could not make the roll's folder {folder}: {e.strerror or e}. Check that the folder "
+                         "can be written to, then click Start Roll Scan again.")
             return
         self.folder, self._created_folder = folder, True
         self.roll = RollState(self.spec, str(folder), state=State.ARM)
@@ -1206,8 +1209,6 @@ class RollJob(QObject):
         if isinstance(e, DeviceTimeoutError):
             return f"The {DEVICE_NAME} stopped answering. Click Resume to connect again."
         if isinstance(e, DeviceCommandError):
-            from lobster_roll.capture.manual import refusal_text
-
             return refusal_text(e)
         return f"Something went wrong talking to the {DEVICE_NAME} ({e}). Click Resume to try again."
 

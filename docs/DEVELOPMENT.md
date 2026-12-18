@@ -164,3 +164,14 @@ and every other logger's warnings.
   (`lobster_roll/diagnostics.py`): the logs, `about.txt` with the app's, DumbConvert's, NegPy's and
   libgphoto2's versions, the Robolobster's firmware and protocol, the camera model, and the last
   roll's `.roll.json`. Never an image. The zip is put on the clipboard as a file, to paste into an email.
+
+### Error messages
+
+What the user is told when something goes wrong lives in `lobster_roll/messages.py`: one message
+for each Robolobster error code (`ErrorCode`, SPEC §7) and one next step for each camera error class
+(`CameraError` and its subclasses). Every message says what happened and then what to do ("… Click
+Reconnect."). A new error code or camera error class fails `tests/lr_tests/test_messages.py` until
+it has its message there. Device and camera calls catch the typed errors (`DeviceError`,
+`CameraError`); the gphoto backend turns every libgphoto2 and driver failure into a `CameraError`,
+and a broad `except Exception` is kept only where a worker thread must survive a bug, with a
+`noqa: BLE001` that says why. There is no bare `except` in `lobster_roll/` (the same test checks).

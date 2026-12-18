@@ -43,7 +43,7 @@ from dumbconvert import app as dc
 from lobster_roll import DEVICE_NAME
 from lobster_roll.calibration.calib_block import CalibBlock, CalibBlockError
 from lobster_roll.calibration.wizard import DEFAULT_MAX_MOVE_MM, CalibrationWizard, Field, StepKey, WizardInputError
-from lobster_roll.capture.manual import refusal_text
+from lobster_roll.messages import refusal_text
 from lobster_roll.capture.page import _Tinted
 from lobster_roll.device import protocol as p
 from lobster_roll.device.client import DeviceCommandError, DeviceDisconnectedError, DeviceError, RobolobsterClient

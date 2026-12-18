@@ -50,6 +50,9 @@ from lobster_roll.camera import macos_claim
 __all__ = ["LIVE_VIEW_WATCH_MS", "CameraWorker", "Opener"]
 
 log = logging.getLogger("lobster_roll.capture.camera_worker")
+# Every call the worker makes on the camera, at DEBUG: in the log only with Settings › About ›
+# Robolobster traffic on (lobster_roll.logging_setup). Live-view frames are not logged.
+traffic = logging.getLogger("lobster_roll.camera.calls")
 
 #: Opens a camera: `info`, or the first one found when None.
 Opener = Callable[[CameraInfo | None], Camera]
@@ -58,6 +61,14 @@ Opener = Callable[[CameraInfo | None], Camera]
 LIVE_VIEW_WATCH_MS = 1000
 
 _NOT_OPEN = "No camera is connected. Click Reconnect."
+
+
+def _call_name(fn: Callable[[], object]) -> str:
+    """A queued call as the log shows it: "_set_control('iso', '200')"."""
+    if isinstance(fn, partial):
+        args = ", ".join(repr(a) for a in fn.args)
+        return f"{getattr(fn.func, '__name__', fn.func)}({args})"
+    return f"{getattr(fn, '__name__', fn)}()"
 
 
 class _GuiRelay(QObject):
@@ -217,11 +228,15 @@ class CameraWorker(QObject):
 
     @Slot(object)
     def _run(self, fn: Callable[[], object]) -> None:
+        call = _call_name(fn)
+        traffic.debug("%s", call)
         try:
             fn()
         except CameraClaimed as e:
+            traffic.debug("%s: claimed: %s", call, e)
             self.claimed.emit(str(e))
         except CameraError as e:
+            traffic.debug("%s: %s: %s", call, type(e).__name__, e)
             self.error.emit(str(e))
         except Exception as e:  # noqa: BLE001 — the worker thread must survive any one failed call
             log.exception("camera worker call failed")

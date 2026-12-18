@@ -1,8 +1,9 @@
 """The launcher: `python -m lobster_roll` starts DumbConvert under Lobster Roll's own name.
 
 The name decides where the app keeps its data (QStandardPaths.AppDataLocation): the session, the
-recovery file and the log go to a `Lobster Roll` folder, never to DumbConvert's, so Lobster Roll
-never offers DumbConvert's crashed work or overwrites its saved session. The window title and
+recovery file and the logs (Lobster Roll's rotating `lobster-roll.log`, see `logging_setup`) go to a
+`Lobster Roll` folder, never to DumbConvert's, so Lobster Roll never offers DumbConvert's crashed work
+or overwrites its saved session. The window title and
 Settings › About follow the same name.
 
 Lobster Roll's own options are read before DumbConvert starts; everything else (files and folders
@@ -151,6 +152,17 @@ def prepare(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     return args, rest
 
 
+def start_logging():
+    """The log file in Lobster Roll's data folder and the error hooks (`logging_setup`), before the
+    window exists. The name is set here already, so the data folder is Lobster Roll's from the start."""
+    from PySide6.QtCore import QCoreApplication
+
+    from . import logging_setup
+
+    QCoreApplication.setApplicationName(APP_NAME)    # dc.main() sets the same once the app exists
+    logging_setup.install()
+
+
 def main():
     args, rest = prepare(sys.argv[1:])
     if args.check_connection:
@@ -166,6 +178,7 @@ def main():
         except OSError:
             pass                          # could not restart: carry on as before
     install()
+    start_logging()
     dc.main()
 
 

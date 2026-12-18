@@ -498,5 +498,27 @@ class RegistryTest(unittest.TestCase):
         self.assertFalse(gphoto_backend.BACKEND.simulated)
 
 
+
+class LibraryHelpersTest(unittest.TestCase):
+    """The two helpers Copy Diagnostics and the Robolobster traffic switch use, so that only this
+    module imports gphoto2."""
+
+    def test_versions_with_python_gphoto2(self):
+        fake = mock.Mock(__version__="2.6.3")
+        fake.gp_library_version.return_value = ["2.5.34", "gcc"]
+        with mock.patch.dict("sys.modules", {"gphoto2": fake}):
+            self.assertEqual(gphoto_backend.library_version(), "python-gphoto2 2.6.3, libgphoto2 2.5.34")
+
+    def test_versions_without_python_gphoto2(self):
+        with mock.patch.dict("sys.modules", {"gphoto2": None}):           # import gphoto2 raises ImportError
+            self.assertEqual(gphoto_backend.library_version(), "python-gphoto2 not available")
+            self.assertIsNone(gphoto_backend.route_library_log())
+
+    def test_library_log_returns_the_callback_to_keep(self):
+        fake = mock.Mock()
+        with mock.patch.dict("sys.modules", {"gphoto2": fake}):
+            self.assertIs(gphoto_backend.route_library_log(), fake.use_python_logging.return_value)
+
+
 if __name__ == "__main__":
     unittest.main()

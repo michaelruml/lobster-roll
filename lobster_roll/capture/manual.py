@@ -247,6 +247,8 @@ class ManualMode(QObject):
         self.camera_open = False
         self._camera_opening = False
         self.last_capture: Path | None = None
+        self.hello: p.HelloReply | None = None           # the Robolobster's last hello, for Copy Diagnostics
+        self.camera_info: CameraInfo | None = None       # the camera last opened, for Copy Diagnostics
         self.calibration: QDialog | None = None          # the Calibration or Check Calibration dialog while open
         self._capture_pending = False                    # Capture Frame asked; a Roll scan's stills are not ours
         self._pitch_on_device: float | None = None
@@ -266,6 +268,8 @@ class ManualMode(QObject):
         page.calibrate_requested.connect(self.calibrate)
         page.check_calibration_requested.connect(self.check_calibration)
         page.simulator_requested.connect(self.show_simulator)
+        page.diagnostics_requested.connect(self.copy_diagnostics)
+        page.set_diagnostics_available(True)
 
         self._connected.connect(self._on_connected)
         self._connect_failed.connect(self._on_connect_failed)
@@ -418,6 +422,7 @@ class ManualMode(QObject):
         self._emit(self._lost, reason)
 
     def _on_connected(self, hello: p.HelloReply, status: p.StatusReply) -> None:
+        self.hello = hello
         self.page.show_connected(hello)
         client = self.client
         self.page.show_simulator_available(self.simulator is not None and client is not None and client.simulated)
@@ -629,6 +634,7 @@ class ManualMode(QObject):
     def _on_camera_opened(self, info: CameraInfo) -> None:
         self._camera_opening = False
         self.camera_open = True
+        self.camera_info = info
         self.page.show_camera(info.model)
         if info.can(Capability.LIVE_VIEW) and self.camera is not None:
             self.camera.start_live_view()
@@ -645,6 +651,12 @@ class ManualMode(QObject):
         self._capture_pending = False
         self.page.set_capturing(False)
         self.page.say(text, 0)
+
+    def copy_diagnostics(self) -> None:
+        """Copy Diagnostics… on the Robolobster panel: the same zip as in Settings › About."""
+        from lobster_roll.diagnostics import copy_diagnostics
+
+        copy_diagnostics(self.main_window)
 
     def set_control(self, name: str, value: str) -> None:
         if self.camera is not None and self.camera_open:

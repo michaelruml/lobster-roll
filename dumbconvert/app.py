@@ -5313,18 +5313,22 @@ class MainWindow(QMainWindow):
         except OSError:
             version = ""
         from . import __version__
-        name = f"{APP_NAME} {__version__}"
-        try:                                     # LOBSTER-ROLL HOOK: about
-            import lobster_roll
-            if APP_NAME == lobster_roll.APP_NAME:
-                name = f"{APP_NAME} {lobster_roll.__version__}, built on DumbConvert {__version__},"
-        except ImportError:
-            pass
-        about = QLabel(f"{name} converts with the NegPy engine{' ' + version if version else ''}. "
+        about = QLabel(f"{APP_NAME} {__version__} converts with the NegPy engine{' ' + version if version else ''}. "
                        "Free software under the GPLv3 licence.")
         about.setObjectName("rollSub")
         about.setWordWrap(True)
         lay.addWidget(about)
+        # LOBSTER-ROLL HOOK: about. Under Lobster Roll's name: its version first, then the Robolobster
+        # traffic switch and Copy Diagnostics… (lobster_roll/diagnostics.py).
+        try:
+            import lobster_roll
+            if APP_NAME == lobster_roll.APP_NAME:
+                from lobster_roll import diagnostics
+                about.setText(about.text().replace(f"{APP_NAME} {__version__} ",
+                              f"{APP_NAME} {lobster_roll.__version__}, built on DumbConvert {__version__}, ", 1))
+                self.diagnostics_rows = diagnostics.build_about_rows(row, lay, self)
+        except ImportError:
+            pass
         col.addStretch(1)
 
         inner = QWidget()

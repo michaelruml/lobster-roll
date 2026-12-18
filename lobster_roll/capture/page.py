@@ -305,7 +305,7 @@ class CapturePage(QWidget):
     connect_requested = Signal()          # Connect: find the Robolobster on USB and say hello
     reconnect_requested = Signal()        # Reconnect, after the link was lost
     reset_requested = Signal()            # Reset: clear the emergency stop
-    diagnostics_requested = Signal()      # Copy Diagnostics… (phase 10)
+    diagnostics_requested = Signal()      # Copy Diagnostics…: the logs and versions in a zip (lobster_roll.diagnostics)
     calibrate_requested = Signal()        # Calibrate…: the calibration dialog (lobster_roll.calibration.page)
     check_calibration_requested = Signal()  # Check Calibration…: five advances measured in live view (check_page)
     simulator_requested = Signal()        # Simulator…: the Simulator window (lobster_roll.sim.window), simulators only
@@ -457,7 +457,7 @@ class CapturePage(QWidget):
             row.addWidget(b, 1)
         lay.addLayout(row)
         lay.addWidget(self.diagnostics_btn)
-        self.diagnostics_btn.setEnabled(False)          # set_diagnostics_available() turns it on (phase 10)
+        self.diagnostics_btn.setEnabled(False)          # set_diagnostics_available(): on once Manual mode handles it
         self.simulator_btn = self._button("Simulator…", self.simulator_requested, "showSimulator",
                                           "Load film into the simulator, inject faults and see where the film really is")
         self.simulator_btn.setVisible(False)            # show_simulator_available(): only with a simulator

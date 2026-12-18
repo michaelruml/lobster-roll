@@ -50,7 +50,7 @@ from lobster_roll.camera.base import (
     NotRaw,
 )
 
-__all__ = ["BACKEND", "NEUTRAL_LIVE_VIEW_KEY", "GphotoBackend", "GphotoSession"]
+__all__ = ["BACKEND", "NEUTRAL_LIVE_VIEW_KEY", "GphotoBackend", "GphotoSession", "library_version", "route_library_log"]
 
 log = logging.getLogger("lobster_roll.camera.gphoto")
 
@@ -105,6 +105,30 @@ def _gp_module() -> Any:
         return gphoto._gp()
     except gphoto.CameraUnavailable as e:
         raise CameraUnavailable(f"Camera control needs python-gphoto2, which is not installed ({e}).") from e
+
+
+def library_version() -> str:
+    """python-gphoto2's and libgphoto2's versions, for Copy Diagnostics (lobster_roll.diagnostics)."""
+    try:
+        import gphoto2
+    except ImportError:
+        return "python-gphoto2 not available"
+    try:
+        library = gphoto2.gp_library_version(0)[0]  # pyright: ignore[reportAttributeAccessIssue]  (not in the stubs)
+    except Exception:  # noqa: BLE001 — the report must be written whatever the library says
+        library = "unknown"
+    return f"python-gphoto2 {gphoto2.__version__}, libgphoto2 {library}"
+
+
+def route_library_log() -> Any:
+    """Send libgphoto2's own log to the `gphoto2` Python logger (Robolobster traffic on, see
+    lobster_roll.logging_setup). Returns the callback object, which must be kept alive: dropping it
+    unregisters the log. None without python-gphoto2."""
+    try:
+        import gphoto2
+    except ImportError:
+        return None
+    return gphoto2.use_python_logging()
 
 
 def _capabilities_for(gp: Any, driver: str) -> frozenset[Capability]:

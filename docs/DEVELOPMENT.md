@@ -145,3 +145,22 @@ change to the page, run it and commit the new picture with the change:
 ```sh
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -p "test_capture_page_render.py"
 ```
+
+## Logs and Copy Diagnostics
+
+`python -m lobster_roll` starts the log before the window (`lobster_roll/logging_setup.py`):
+`lobster-roll.log` in Lobster Roll's data folder (`~/Library/Application Support/Lobster Roll/` on a
+Mac), beside the recovery file and the `dumbconvert.log` DumbConvert writes there when it runs without
+a console. It rotates at 5 MB and keeps 5 older files. It holds the `lobster_roll` loggers at INFO
+and every other logger's warnings.
+
+- **Robolobster traffic** (Settings › About, saved as `diagnostics/robolobster_traffic`) adds DEBUG
+  for `lobster_roll.device` (every line to and from the Robolobster), `lobster_roll.camera` (every
+  call the camera worker makes, as `lobster_roll.camera.calls`) and libgphoto2's own log (`gphoto2`).
+- **An error nobody caught**, on any thread, is written to the log with its traceback; the window
+  shows "Something went wrong. Use Copy Diagnostics in Settings › About and send the file to us." and
+  the app keeps running.
+- **Copy Diagnostics…** (Settings › About, and the Robolobster panel on the Capture tab) saves one zip
+  (`lobster_roll/diagnostics.py`): the logs, `about.txt` with the app's, DumbConvert's, NegPy's and
+  libgphoto2's versions, the Robolobster's firmware and protocol, the camera model, and the last
+  roll's `.roll.json`. Never an image. The zip is put on the clipboard as a file, to paste into an email.

@@ -49,9 +49,11 @@ class LauncherTest(unittest.TestCase):
         self.addCleanup(setattr, dc, "APP_NAME", dc.APP_NAME)
 
     def test_starts_dumbconvert_under_its_own_name(self):
-        with mock.patch.object(dc, "main") as main, mock.patch.dict(os.environ, {"MallocSpaceEfficient": "1"}):
+        with mock.patch.object(dc, "main") as main, mock.patch.dict(os.environ, {"MallocSpaceEfficient": "1"}), \
+                mock.patch.object(launcher, "start_logging") as logging_started:
             launcher.main()
         main.assert_called_once()
+        logging_started.assert_called_once()                 # the log and the error hooks, before the window
         self.assertEqual(dc.APP_NAME, "Lobster Roll")
 
     def test_restarts_as_lobster_roll_not_dumbconvert(self):
@@ -59,7 +61,8 @@ class LauncherTest(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k != "MallocSpaceEfficient"}
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "platform", "darwin"), \
                 mock.patch.object(sys, "argv", ["lobster_roll", "roll"]), \
-                mock.patch.object(os, "execv", side_effect=OSError) as execv, mock.patch.object(dc, "main") as main:
+                mock.patch.object(os, "execv", side_effect=OSError) as execv, mock.patch.object(dc, "main") as main, \
+                mock.patch.object(launcher, "start_logging"):
             launcher.main()
             self.assertEqual(os.environ.get("MallocSpaceEfficient"), "1")
         self.assertEqual(execv.call_args.args[1][1:], ["-m", "lobster_roll", "roll"])

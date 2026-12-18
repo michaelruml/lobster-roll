@@ -2,7 +2,9 @@
 
 Working on Lobster Roll without the hardware, and how the app finds the Robolobster. For setup and
 the tests, see the [README](../README.md) and [CONTRIBUTING.md](../CONTRIBUTING.md); for how the
-code is laid out, [ARCHITECTURE.md](ARCHITECTURE.md).
+code is laid out, [ARCHITECTURE.md](ARCHITECTURE.md). How to play with the simulator, its control
+port, the film numbers it uses and how to write an end-to-end test are in
+[SIMULATOR.md](SIMULATOR.md).
 
 ## Running without hardware: `LOBSTER_ROLL_SIMULATE=1`
 
@@ -20,8 +22,9 @@ checks the switch with `lobster_roll.simulating()`; the variable name is `lobste
   the simulator; its `film_offset_mm()` is what the simulated camera looks at. The simulated
   device has the default film truth: a 6-frame 35 mm strip, 228 mm long, loaded at the first
   section. It is calibrated only once something writes `calib`, as on a new device.
-- **Camera.** The simulated camera (`lobster_roll/camera/simulated.py`, not written yet) is to be
-  selected by the same switch.
+- **Camera.** The simulated camera (`lobster_roll/camera/simulated.py`) is selected by the same
+  switch (`lobster_roll.simulated_camera()`, which also picks it for a `socket://` device address):
+  it draws the simulator's film where the film truth says it is.
 
 ## How the app opens the Robolobster
 

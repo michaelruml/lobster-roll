@@ -57,6 +57,14 @@ The same tests run automatically on macOS, Windows and Linux for every pull requ
 - **Settings are not touched by tests.** If a test needs `QSettings` or the recovery file, go through
   `tests/support.py`, which points them at a temporary folder.
 
+## Lobster Roll
+
+Lobster Roll (`lobster_roll/`) has its own tests in `tests/lr_tests/`, run with the command above, and
+end-to-end tests in `tests/e2e/`, run with `tools/run_e2e.sh`. You do not need a Robolobster or a
+camera to work on it: [docs/SIMULATOR.md](docs/SIMULATOR.md) explains the simulated Robolobster and
+camera, the film numbers they use, and how to write an end-to-end test;
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how the app finds its Robolobster.
+
 ## Reporting a bug
 
 Use the bug report form in Issues. Say which system you use, what you did and what happened. If the

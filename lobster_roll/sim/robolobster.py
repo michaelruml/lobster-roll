@@ -65,6 +65,13 @@ CAPS = ("status", "move", "raw", "advance", "stop", "estop", "reset", "tension",
 LIMITS = p.Limits(max_move_mm=250, max_speed_mm_s=9, max_tension_mm=2, pitch_mm=(10, 120))
 RAW_CAP_MM = 10.0  # SPEC §5.3
 KEEPALIVE_LAPSE_S = 1.5  # SPEC §9
+# The simulator's own scheduling lag. When its keep-alive check wakes this much later than due, the
+# whole process was stalled (swap, a GIL-holding call): the host's pings may be waiting unread on the
+# link. Silence is then measured from the moment it can read again, after READ_GRACE_S for the reader
+# to drain them. A real Robolobster has its own processor and never shares the host's stalls. A host
+# that really goes silent still trips the 1.5 s rule exactly (VirtualClock tests have no lag).
+LATE_TOLERANCE_S = 0.1
+READ_GRACE_S = 0.2
 TIME_LIMIT_FACTOR = 1.5  # a motion must end within its profile time x 1.5 + 1 s (SPEC §9)
 TIME_LIMIT_EXTRA_S = 1.0
 
@@ -406,6 +413,8 @@ class SimRobolobster:
         hw: str = HW,
     ):
         self.clock: Clock = clock if clock is not None else RealClock()
+        # Tolerate our own scheduling lag on real time only; a VirtualClock never lags (tests may set it).
+        self.late_tolerance_s: float | None = None if isinstance(self.clock, VirtualClock) else LATE_TOLERANCE_S
         self.film = film if film is not None else FilmTruth()
         self.pinmap_verified = pinmap_verified
         self.serial = serial
@@ -440,6 +449,7 @@ class SimRobolobster:
         self._loaded = [1, 1]  # the direction the device last drove each section (it assumes the film was fed forward)
         self._motion: _Motion | None = None
         self._last_rx = self._boot_at
+        self._resumed_at = -math.inf  # when a late keep-alive check last found the process stalled
         self.steps = [0.0, 0.0]  # half-steps each section's motor has been driven, signed (forward +)
 
         # Injected faults (inject / clear)
@@ -1128,7 +1138,7 @@ class SimRobolobster:
         if m is not None:
             due.append((m.end, "end", None))
             if m.stop_reason != "host_timeout":
-                due.append((self._last_rx + KEEPALIVE_LAPSE_S, "keepalive", None))
+                due.append((max(self._last_rx + KEEPALIVE_LAPSE_S, self._resumed_at + READ_GRACE_S), "keepalive", None))
             due.append((m.limit_at, "time_limit", None))
             for a in self._armed:
                 at = m.time_at(a.at_mm) if a.ref == m.ref else None
@@ -1149,6 +1159,11 @@ class SimRobolobster:
             if what == "end":
                 self._finish(at)
             elif what == "keepalive":
+                if self.late_tolerance_s is not None and now - at > self.late_tolerance_s:
+                    # Woken late: our own stall, not the host's silence. Let the reader drain the link.
+                    log.info("keep-alive check %.2f s late: waiting %.1f s for queued host lines", now - at, READ_GRACE_S)
+                    self._resumed_at = now
+                    continue
                 log.warning("no line from the host for %.1f s during a motion", KEEPALIVE_LAPSE_S)
                 self._sync(at)
                 self._ramp_down(at, "host_timeout")

@@ -21,13 +21,19 @@
   session, recovery file and log in its own `Lobster Roll` folder, apart from an installed DumbConvert.
 - **Cameras:** which bodies work, the USB mode each brand needs, and what to do when macOS holds the
   camera: [docs/CAMERAS.md](docs/CAMERAS.md).
-- **Without hardware:** double-click `run-lobster-roll-sim.command` (or
-  `LOBSTER_ROLL_SIMULATE=1 .venv/bin/python -m lobster_roll`) to run the app on the simulated
-  Robolobster. `run-robolobster-sim.command` serves a simulator with its Simulator window on port 5555,
-  and `--device socket://localhost:5555` connects the app to it, or to the firmware in QEMU served on
-  that port. A **Simulated Robolobster** badge on the Capture page and in the window title says when
-  the app is not on a real Robolobster; see [docs/SIMULATOR.md](docs/SIMULATOR.md) and
-  [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+- **Try it without hardware:** double-click `run-lobster-roll-sim.command` (or
+  `LOBSTER_ROLL_SIMULATE=1 .venv/bin/python -m lobster_roll`), or start the built app with
+  `open -a "Lobster Roll" --args --simulate`. The app then runs on a simulated Robolobster and a
+  simulated camera, and a **Simulated Robolobster** badge on the Capture page and in the window title
+  says so. `run-robolobster-sim.command` (or `open -n -a "Lobster Roll" --args --robolobster-sim`)
+  serves a simulator with its Simulator window on port 5555, and `--device socket://localhost:5555`
+  connects the app to it, or to the firmware in QEMU served on that port. See
+  [docs/SIMULATOR.md](docs/SIMULATOR.md) and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+- **User guide:** installing, the simulator, connecting the Robolobster and the camera, film formats,
+  calibration, Roll scan, short strips and the leader, troubleshooting:
+  [docs/USER_GUIDE.md](docs/USER_GUIDE.md). A Developer-ID-signed, notarised build opens normally; an
+  ad-hoc signed test build is blocked by Gatekeeper once per copy (the guide's *Install* says how to
+  open it).
 - **Build the app:** `./packaging/build_lobster_roll.sh` builds `dist/Lobster Roll.app` and its zip
   (Apple Silicon, signed ad hoc; needs PyInstaller in the venv, `uv pip install pyinstaller`, built
   with 6.22.3). `.venv/bin/python packaging/check_bundle.py` checks that it finds its camera drivers,
@@ -36,7 +42,8 @@
   `--device socket://localhost:5555`, and `--robolobster-sim [--tcp PORT]` for the Simulator window
   (`open -n -a "Lobster Roll" --args --robolobster-sim`). Then `./packaging/sign_and_notarize.sh` signs
   it with a Developer ID and notarises it when that is set up, else keeps it ad hoc; its last line says
-  which ([docs/RELEASING.md](docs/RELEASING.md)). `packaging/build.sh` stays DumbConvert's.
+  which. The release checklist is [docs/RELEASING.md](docs/RELEASING.md). `packaging/build.sh` stays
+  DumbConvert's.
 - **Checks:** with `requirements-dev.txt` installed, `.venv/bin/ruff check .` lints everything outside
   `vendor/`, and `.venv/bin/pyright` type-checks Lobster Roll's own code (`lobster_roll/` and
   `tests/lr_tests/`, see `pyrightconfig.json`).

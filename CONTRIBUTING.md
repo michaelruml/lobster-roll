@@ -59,11 +59,102 @@ The same tests run automatically on macOS, Windows and Linux for every pull requ
 
 ## Lobster Roll
 
-Lobster Roll (`lobster_roll/`) has its own tests in `tests/lr_tests/`, run with the command above, and
-end-to-end tests in `tests/e2e/`, run with `tools/run_e2e.sh`. You do not need a Robolobster or a
-camera to work on it: [docs/SIMULATOR.md](docs/SIMULATOR.md) explains the simulated Robolobster and
-camera, the film numbers they use, and how to write an end-to-end test;
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how the app finds its Robolobster.
+Lobster Roll (`lobster_roll/`, the Robolobster firmware in `firmware/` and the protocol in
+`protocol/`) lives in this fork of DumbConvert. The rules above apply to it too. You do not need a
+Robolobster or a camera to work on it.
+
+### Set up
+
+As above, with uv and Python 3.13, plus the vendored NegPy camera layer:
+
+```sh
+uv venv --python 3.13
+uv pip install -r requirements.txt -r requirements-dev.txt
+uv pip install ./vendor/negpy/negpy_core
+uv pip install --no-deps -e ./vendor/negpy
+uv pip install -e './vendor/negpy-capture[camera]'
+./run-lobster-roll.command                # or .venv/bin/python -m lobster_roll
+```
+
+`uv pip install pyinstaller` as well if you build the app (`packaging/build_lobster_roll.sh`).
+
+### Simulators
+
+[docs/SIMULATOR.md](docs/SIMULATOR.md) is the full story; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+says how the app finds its Robolobster.
+
+- `LOBSTER_ROLL_SIMULATE=1 .venv/bin/python -m lobster_roll` runs the app on the in-process simulated
+  Robolobster and the simulated camera (`run-lobster-roll-sim.command` does the same). The Capture page
+  shows the **Simulated Robolobster** badge.
+- `.venv/bin/python -m lobster_roll.sim --tcp 5555` serves a simulator over TCP; add `--gui` for the
+  Simulator window (`run-robolobster-sim.command` runs `--gui --tcp 5555`). Its **control port**, on
+  the next port up (5556), loads film, injects faults and reports where the film really is.
+- `.venv/bin/python -m lobster_roll --device socket://localhost:5555` connects the app to it, or to the
+  firmware in QEMU on that port. `--check-connection` connects, prints the `hello` line and exits.
+- **End-to-end tests** drive the real window on the simulators, in both modes:
+  `tools/run_e2e.sh` (about 30 minutes; pytest's arguments are passed on, e.g. `-k inprocess`). How to
+  write one: [docs/SIMULATOR.md › Writing an E2E test](docs/SIMULATOR.md#writing-an-e2e-test).
+
+### Tests and checks
+
+```sh
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests   # everything, unittest
+.venv/bin/ruff check .
+.venv/bin/pyright                          # lobster_roll/ and tests/lr_tests/ only
+.venv/bin/python tools/check_hooks.py      # the hooks into DumbConvert's files
+```
+
+- Lobster Roll's tests go in `tests/lr_tests/` and use `unittest`; the end-to-end tests in `tests/e2e/`
+  are the only pytest ones. **Never name a test package after an app package:** `unittest discover -s
+  tests` puts `tests/` first on the import path, so a `tests/lobster_roll/` would hide the real package.
+- Take film numbers from their constants (`PRESETS`, `MIN_STRIP_MM`, `DEFAULT_LEADER_MM`, …), never
+  as bare numbers ([docs/SIMULATOR.md › Film numbers](docs/SIMULATOR.md#film-numbers)).
+- A new Robolobster error code or camera error class needs its user message in
+  `lobster_roll/messages.py`, saying what to do next; `tests/lr_tests/test_messages.py` fails until it
+  has one.
+- CI is `.github/workflows/lobster-roll.yml`. While GitHub Actions are not enabled on the fork, its
+  steps are run locally and recorded in [docs/CI-LOCAL.md](docs/CI-LOCAL.md).
+
+### Hooks
+
+Lobster Roll changes DumbConvert's own files only at a few places, each marked
+`# LOBSTER-ROLL HOOK: <name>` (the Capture tab, Settings' Frame advance and Manual captures rows,
+Settings › About, the settings identity). Keep a hook as small as it is; put the code in
+`lobster_roll/` and call it from the hook. Add a new hook to the list in `tools/check_hooks.py`, which
+fails when a marker is missing, doubled or unlisted.
+
+### Firmware, QEMU and Wokwi
+
+All in [firmware/README.md](firmware/README.md). In short, with ESP-IDF v5.3 or later (or the
+`espressif/idf:v5.5.7` Docker image), from `firmware/`:
+
+- **Build:** `idf.py -B build-product -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.product" build`
+  (and the `uart` and `wokwi` profiles the same way).
+- **Host tests** (no board, no ESP-IDF target): `cmake -S test/host -B build-host`,
+  `cmake --build build-host`, `ctest --test-dir build-host --output-on-failure`.
+- **QEMU:** `tools/run_qemu.sh` (from the repository root) serves the `uart` build on
+  `socket://localhost:5555`; run the conformance tests against it with
+  `ROBOLOBSTER_URL=socket://localhost:5555 python -m unittest discover -s tests -p "test_*conformance*.py"`,
+  then `tools/run_qemu.sh --stop`. Use Linux for anything that moves: on macOS QEMU's timers run slow
+  and every move ends in a `TIMEOUT` fault.
+- **Wokwi:** `firmware/wokwi/` runs the `wokwi` build with the motor drivers emulated; the smoke
+  scenario's coil trace is checked by `tools/check_vcd.py`. It needs the VS Code extension or wokwi-cli
+  with a `WOKWI_CLI_TOKEN` (`firmware/wokwi/README.md`).
+
+A change to the protocol goes into `protocol/SPEC.md`, its schema and golden examples, and both sides (the app's
+`lobster_roll/device/` and the firmware) in the same pull request.
+
+### Upstream merges
+
+DumbConvert is merged in often, as a merge commit, never a rebase. The procedure, the hooks to check
+after each merge and the copied files to re-diff (`packaging/build.sh` against
+`packaging/build_lobster_roll.sh` among them) are in [docs/UPSTREAM.md](docs/UPSTREAM.md). Fixes that
+are DumbConvert's or NegPy's own belong upstream first.
+
+### Licence
+
+Lobster Roll is GPLv3, like DumbConvert and NegPy, and so are your contributions to it, the firmware
+included. Keep every copyright notice and `vendor/negpy/NOTICE.md`.
 
 ## Reporting a bug
 

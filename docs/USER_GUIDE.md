@@ -1,0 +1,276 @@
+# Lobster Roll User Guide
+
+Lobster Roll scans a roll of film with your camera, frame by frame, and hands the finished roll to
+DumbConvert to turn into pictures. The **Robolobster** moves the film through the Lobster Holder AIO;
+your camera takes each frame over USB.
+
+> **Not released yet.** Nothing here has run on a built Robolobster yet. The app is built and tested
+> against a simulated Robolobster and simulated cameras. Numbers marked *est.* are estimates that will
+> be tuned on the bench.
+
+Contents: [Install](#install) · [Try it without hardware](#try-it-without-hardware) ·
+[Connect the Robolobster and the camera](#connect-the-robolobster-and-the-camera) ·
+[Change the film format](#change-the-film-format) · [Manual mode](#manual-mode) ·
+[Calibration](#calibration) · [Frame advance settings](#frame-advance-settings) ·
+[Roll scan](#roll-scan) · [Short strips and the leader](#short-strips-and-the-leader) ·
+[Converting](#converting) · [Troubleshooting](#troubleshooting)
+
+## Install
+
+1. Download the zip and unzip it.
+2. Move **Lobster Roll** to Applications.
+
+Lobster Roll is for Macs with Apple Silicon.
+
+### Signed or ad hoc
+
+Every build is one of two kinds, and it matters the first time you open it.
+
+- **Signed and notarised** (signed with a Developer ID and checked by Apple): opens normally, like any
+  app from the internet. Public releases are always this kind.
+- **Ad hoc** (signed on the build Mac only, for testing): macOS blocks it the first time. Open it once
+  like this:
+  1. Right-click (or Control-click) **Lobster Roll.app**, choose **Open**, then **Open** again.
+  2. Or: open it, click **Done** when macOS says it cannot be opened, go to **System Settings ›
+     Privacy & Security**, scroll down and click **Open Anyway**, then confirm.
+
+  You do this once for each copy of the app. A new download is a new copy, so it asks again.
+
+Not sure which one you have? In Terminal, `codesign -dv "/Applications/Lobster Roll.app"` shows
+`Signature=adhoc` for an ad-hoc build and `Authority=Developer ID Application: …` for a signed one.
+
+To run Lobster Roll from source instead, see the [README](../README.md).
+
+## Try it without hardware
+
+You do not need a Robolobster or a camera to try Lobster Roll. A simulated Robolobster moves a
+simulated strip of film, and a simulated camera looks at it. You can scan a whole roll on your desk.
+
+- **The built app:** in Terminal, `open -a "Lobster Roll" --args --simulate`.
+- **From source:** double-click `run-lobster-roll-sim.command`.
+
+Whenever the app is on a simulator, the Capture page shows a **Simulated Robolobster** badge under the
+firmware line, and the window title reads "Lobster Roll (simulated Robolobster)". A scan made on the
+simulator can never be mistaken for a real one. A real Robolobster never gets the badge.
+
+The **Simulator window** shows where the film really is, loads other film and makes things go wrong on
+purpose: a jam, a slip, the end of the film, a pulled cable. Open it from **Simulator › Show
+Simulator…** or the **Simulator…** button on the Capture page.
+
+You can also run the simulator on its own and connect the app to it by address:
+
+```sh
+open -n -a "Lobster Roll" --args --robolobster-sim                # the Simulator window, on port 5555
+open -a "Lobster Roll" --args --device socket://localhost:5555    # the app, connected to it
+```
+
+`--robolobster-sim --tcp PORT` picks another port. Closing the Simulator window stops the simulator.
+More, including what each fault does: [SIMULATOR.md](SIMULATOR.md).
+
+## Connect the Robolobster and the camera
+
+1. **Plug the Robolobster into the Mac.** Use a USB port that supplies at least 900 mA; avoid unpowered
+   hubs. The Robolobster draws about 0.5 A at its peak (est.), which leaves no margin on an older
+   500 mA port.
+2. **Set up the camera.** RAW only (not RAW + JPEG), the USB mode your brand needs, capture to the
+   computer. Which cameras work and how to set each brand up: [CAMERAS.md](CAMERAS.md).
+3. **Connect it** with its USB cable and switch it on.
+4. Open the **Capture** tab and click **Connect**. The Robolobster answers first ("Connected",
+   with its firmware and protocol), then the camera opens and live view starts.
+
+If the Robolobster says "Not calibrated yet. Use Calibrate… for accurate frame spacing.", see
+[Calibration](#calibration). The app still works, with estimated spacing.
+
+If the cable comes out, the panel says so and offers **Reconnect**.
+
+## Change the film format
+
+The holder is set up by hand for 35 mm or for 120. When you switch between them:
+
+- **O-rings:** move them to the **inner grooves** for 35 mm and the **outer grooves** for 120. The
+  O-rings touch only the film edges.
+- **35 mm:** fit the two entry adapters and the 35 mm Insert.
+- **120:** remove the two entry adapters and the 35 mm Insert, and fit the Insert for 120.
+
+Then choose the same format in **Settings › Frame advance › Film format**. When you change from 35 mm
+to 120 or back, the app reminds you: "Check the O-rings, the film Insert and the 35 mm adapters match
+the film." Every Roll scan asks the same before the film moves.
+
+## Manual mode
+
+The **Manual** panel on the Capture page moves the film and takes single pictures, for one frame, a
+test, or a frame a roll scan missed.
+
+| Button | Key | What it does |
+|---|---|---|
+| Move back 10 mm / 1 mm | <kbd>Shift</kbd>+<kbd>←</kbd> / <kbd>←</kbd> | Moves the film back |
+| Move forward 1 mm / 10 mm | <kbd>→</kbd> / <kbd>Shift</kbd>+<kbd>→</kbd> | Moves the film forward |
+| Advance One Frame | <kbd>Space</kbd> | Moves the film by one frame of the chosen format |
+| Capture Frame | <kbd>Return</kbd> | Takes one picture and saves it in the Manual folder |
+| Open in Convert | | Adds the frame you captured last to Convert, as a single frame |
+| Stop | <kbd>Esc</kbd> | Stops the film |
+| Emergency Stop | | Stops the film at once. Click **Reset** to carry on |
+
+The keys work only while the Capture tab shows.
+
+Single frames go to `~/Pictures/Lobster Roll/Manual`. Choose another folder in **Settings ›
+Scanning setup › Manual captures**.
+
+The **Camera** panel sets the shutter, aperture and ISO for each frame. White balance there changes
+only how live view looks: the scan is balanced on the film base when it converts.
+
+## Calibration
+
+The Robolobster cannot see the film. It only knows how far it has turned its rollers, so it needs to
+learn how far the film really moves per turn. A new Robolobster uses an estimate; calibration measures
+the real figure, once, and stores it on the Robolobster itself.
+
+You need a strip of film **at least 228 mm long**, such as a 6-frame strip of 35 mm, and live view on.
+
+1. On the Capture page, click **Calibrate…**.
+2. Enter the strip's length. A strip of 400 mm or more also offers **Check with both rollers**, one
+   more measurement.
+3. Feed the strip in from the left until its leading edge is at the crosshair, then click **Next**.
+4. Follow each step: make a mark on the film, let the film move, then read where your mark is now.
+   The dialog says what the film just did ("The film moved about 80 mm…").
+5. The last step shows the result. Click **Save to Robolobster**.
+
+Nothing is written to the Robolobster before you save, so **Cancel** leaves it as it was. If a
+reading shows the film slipped, the step simply repeats.
+
+**Check Calibration…** advances the film five frames and measures in live view how far the frames
+drift ("Drift after 5 frames: 0.3 mm."). It changes nothing. If the drift jumps at the third advance,
+that is where the strip passes from the first roller to the second, not a calibration error.
+
+## Frame advance settings
+
+**Settings › Frame advance** sets how the film moves between frames.
+
+- **Advance by:** **Fixed** moves the film the same distance every frame. **Detect** will find the
+  gap between frames in live view; frame detection is coming in a later version, so until then it
+  moves by the fixed distance too.
+- **Film format:** 35 mm, or 120 in 6×4.5, 6×6, 6×7 or 6×9. It sets the distance and the frames per
+  strip.
+- **Distance:** one frame along the film. 35 mm is standard (38 mm). Every 120 distance depends on the
+  camera that shot the film (typically 47, 63, 77 and 92 mm), so check yours: scan a few frames in
+  Manual mode and adjust.
+- **Frames per strip:** how many frames you cut each strip to. A Roll scan asks for the next strip
+  after this many.
+- **Leader:** the length of your clear leader (the kit's is 70 mm). See
+  [Short strips and the leader](#short-strips-and-the-leader).
+
+Your own distance and frames per strip are kept for each format.
+
+## Roll scan
+
+A Roll scan takes a whole roll, frame by frame, into its own folder, then opens it in Convert.
+
+1. In the **Roll scan** panel, give the roll a name and the number of **Frames** to scan. The
+   Robolobster has no film sensors, so it cannot find the end of the film by itself: the scan stops
+   after this many frames.
+2. Check **Frames per strip** (or set it in Settings › Frame advance).
+3. Click **Start Roll Scan**. Before the film moves, the app:
+   - asks you to check the O-rings, the Insert and the adapters;
+   - asks for a leader if your strips need one ([below](#short-strips-and-the-leader));
+   - takes one test picture and stops if it is not a RAW;
+   - sets the exposure once and keeps it for the whole roll.
+4. "Load the first strip, leader first, then click Continue." Feed the strip in until the first
+   roller holds it, then click **Continue**. The film moves to frame 1, and the scan runs.
+5. After the last frame of a strip, the strip comes out and the app asks for the next one.
+6. "Roll scanned: 36 frames." The roll opens in Convert.
+
+**An uncut roll** goes through in one piece and needs no leader. Set Frames per strip to at least the
+roll's frame count (36 for a 36-exposure roll).
+
+**Cut strips** are scanned one after another into the same roll. The usual cuts are 6 frames for
+35 mm, and 4, 3, 2 and 2 frames for 6×4.5, 6×6, 6×7 and 6×9.
+
+While a scan runs:
+
+- **Pause** waits for the step under way to end, then holds.
+- **Stop** ends the scan after the frame under way. The frames scanned are kept, and **Convert the …
+  frames scanned** opens them in Convert.
+- **Retake Frame** takes the frame in the gate again before the film moves on. The earlier take goes
+  into `superseded/`. For an earlier frame, move the film back and use Capture Frame.
+
+**When something goes wrong,** the scan pauses and says what happened and what to do: the picture did
+not move after an advance (a jam), the cable came out, the camera's exposure changed. Fix it, then
+click **Resume**. Before the film moves again, the app asks you to confirm which frame is in the gate.
+
+**If the app closes mid-roll,** it offers **Resume Roll** at the next start ("Roll_012 can be resumed
+at frame 14.").
+
+Each roll goes into `~/Pictures/Lobster Roll/<date>_<roll name>/`: the frames
+(`<roll name>_F01`, `_F02` …), and nothing else at the top. Retaken frames' earlier takes are in
+`superseded/`, the test picture in `liveview/`.
+
+## Short strips and the leader
+
+The film is held by two sets of rollers, 203 mm apart. Half-way along the strip it passes from the
+first to the second, so for a moment both must hold it. A short strip cannot reach across.
+
+- **Strips of 228 mm or more** run on their own. A 6-frame strip of 35 mm is exactly 228 mm.
+- **Shorter strips need a leader** in front, so that strip plus leader is at least **215 mm** (est.,
+  to be tuned on the bench). Between 215 and 228 mm the app warns that the hand-over has little margin.
+  Under 215 mm it refuses to start, before the film moves.
+- **Every usual 120 strip needs one:** 2 or 3 frames are 154 to 189 mm long.
+
+**The leader** is scrap film base of the same width, or clear PET 0.1–0.13 mm thick.
+
+1. Butt the leader against the leading end of the strip, edge to edge, without overlap.
+2. Join them with **10 mm tabs of Kapton tape on the film edges**. The tape must not overhang the film
+   edge.
+3. Feed the strip in leader first.
+
+The kit comes with a 70 mm leader. Set your leader's length in **Settings › Frame advance › Leader**;
+the Roll scan asks for the length you actually spliced on ("How long is the leader you spliced on?").
+
+> **Not tested yet:** a taped splice running through the rollers and the 35 mm entry adapter has not
+> been tried on the hardware. Check the first strip closely.
+
+## Converting
+
+When a Roll scan ends, the roll opens in the **Convert** tab under its own name, and DumbConvert
+analyses it as one roll, so its frames share the same colour. From here it is DumbConvert as usual:
+pick the film, adjust, export. Every key and setting is in [details.md](details.md).
+
+Frames from Manual mode go to Convert one at a time with **Open in Convert**. You can also drop a roll
+folder from `~/Pictures/Lobster Roll` onto Convert later.
+
+## Troubleshooting
+
+**The camera does not connect, or macOS says it is in use.** macOS's Photos or Image Capture may have
+claimed it. See [CAMERAS.md › macOS: when the camera is "in use"](CAMERAS.md#macos-when-the-camera-is-in-use).
+
+**"The camera sent a JPEG or another non-RAW file."** Set the camera's image quality to RAW only (not
+RAW + JPEG), then try again.
+
+**The Robolobster is not found.** Check the cable and the port (at least 900 mA, no unpowered hub),
+then click **Connect** again.
+
+**"This Robolobster has not been set up yet."** Its firmware is not a release. Update it, then click
+**Reconnect**.
+
+**The scan says the picture did not move.** The film jammed or slipped. Look at the strip, free it,
+then click **Resume**. The Robolobster has no sensors: only the camera can tell that the film stopped.
+
+**Frames creep along the strip.** Run **Check Calibration…**; if the drift is more than you want,
+run **Calibrate…**. For 120, check the Distance in Settings › Frame advance against your camera.
+
+**"This strip is too short to cross between the rollers."** Splice on a leader: see
+[Short strips and the leader](#short-strips-and-the-leader).
+
+**The film will not move after Emergency Stop.** Click **Reset**.
+
+**Still stuck? Send us a report.**
+
+1. Turn on **Settings › About › Robolobster traffic** (a detailed device and camera log).
+2. Do what went wrong again.
+3. Click **Copy Diagnostics…** (Settings › About, or the Robolobster panel on the Capture page). It
+   saves one zip with the logs, the versions, the Robolobster's firmware, the camera model and the
+   last roll's state, and copies it, so you can paste it into an email. It never holds an image.
+
+If the app hits an error it did not expect, it says "Something went wrong. Use Copy Diagnostics in
+Settings › About and send the file to us." and keeps running.
+
+The log itself is `lobster-roll.log` in `~/Library/Application Support/Lobster Roll/`.

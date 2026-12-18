@@ -1,9 +1,57 @@
 # Releasing Lobster Roll
 
-How a release build of `Lobster Roll.app` is made and signed. The full release checklist follows in a
-later phase-10 step; this page already covers signing, which everything else builds on.
+The release checklist first, then how a release build of `Lobster Roll.app` is made and signed. What
+users see of a signed versus an ad-hoc build is in the [User Guide](USER_GUIDE.md#signed-or-ad-hoc).
 
-## Build, then sign
+## Release checklist
+
+Work down the list in order; tick it in the release's pull request or issue.
+
+1. **Merge upstream first.** Merge DumbConvert's latest `main` as [UPSTREAM.md](UPSTREAM.md) says, run
+   `tools/check_hooks.py`, and **re-diff `packaging/build.sh` against `packaging/build_lobster_roll.sh`**
+   (and check that upstream's `slim.py` still has the `main()`, `links()` and `is_macho()` that
+   `slim_lobster_roll.py` calls): a flag upstream added or changed belongs in ours too ([UPSTREAM.md › Re-diff the copied files](UPSTREAM.md#re-diff-the-copied-files)).
+2. **Bump the versions.**
+   - The app: `__version__` in `lobster_roll/__init__.py` (the build reads it for the bundle and the
+     zip's name).
+   - The firmware: `PROJECT_VER` in `firmware/CMakeLists.txt` (`fw` in `hello`, SemVer, independent of
+     the protocol).
+3. **Check the protocol version.** The app's `PROTOCOL_VERSION` (`lobster_roll/device/protocol.py`), the
+   firmware's `PROTO_VERSION` (`firmware/components/protocol/include/protocol.h`) and the version at the
+   top of `protocol/SPEC.md` must agree. A change since the last release that removes a field or
+   changes a meaning needs a new **major** version; an additive change a new minor
+   ([SPEC §4](../protocol/SPEC.md#4-versioning)). Then `.venv/bin/python tools/check_protocol_film_level.py`.
+4. **CI green** on the release commit: every job of `.github/workflows/lobster-roll.yml` (tests on
+   macOS and Linux, e2e, negpy, firmware, firmware-qemu). While GitHub Actions are not enabled on the
+   fork, run the steps locally and record them in [CI-LOCAL.md](CI-LOCAL.md).
+5. **Build:** `./packaging/build_lobster_roll.sh`.
+6. **Sign:** `./packaging/sign_and_notarize.sh`, then read its last line
+   ([The RESULT line](#the-result-line)). **Only `RESULT: developer-id-signed, notarised` is released
+   publicly.** An ad-hoc build, or one that is signed but not notarised, is for testing only: Gatekeeper
+   blocks it on every other Mac.
+7. **One-time Developer ID setup**, if step 6 took the ad-hoc path because something is missing: the
+   Developer ID Application certificate and the `lobster-roll-notary` profile
+   ([Developer ID setup](#developer-id-setup)). Then run step 6 again.
+8. **Check the release build:** `.venv/bin/python packaging/check_bundle.py` (it finds its camera
+   drivers) and `.venv/bin/python packaging/check_simulator.py` (it runs on the simulated Robolobster
+   and shows the badge), both on the signed app.
+9. **Attach to the release:**
+   - `dist/Lobster-Roll-<version>-macos-arm64.zip` (made again from the stapled app by step 6);
+   - the firmware: `build-product/robolobster.bin` from the `product` profile (the CI artefact
+     `robolobster-firmware`);
+   - checksums of both: `shasum -a 256 <files> > SHA256SUMS.txt`, attached too.
+
+   Tag the release with a prefix that cannot collide with DumbConvert's tags (`v0.2.1`,
+   `linux-0.2.1`, …), e.g. `lobster-roll-v<version>`.
+10. **Release notes:** what changed for users, the firmware version it needs and the protocol version,
+    known problems, and whether notarisation passed. Write them as `docs/release-<version>.md`, as
+    DumbConvert does.
+11. **Smoke test on a clean Mac (manual):** a Mac (or a new macOS user account) that has never run
+    Lobster Roll. Download the zip from the release page, unzip, move to Applications, and open it with
+    a double-click: it must open without any Gatekeeper warning. Then connect a Robolobster and a camera
+    (or `open -a "Lobster Roll" --args --simulate`), scan a short roll and convert it.
+
+## Build and sign
 
 ```bash
 ./packaging/build_lobster_roll.sh            # dist/Lobster Roll.app and its zip, signed ad hoc

@@ -194,3 +194,14 @@ Silicon, `.venv`). Not a CI job: it needs the built app and, for its Developer I
 | Developer ID signing, rehearsed | on a copy of the app, the script's own `sign_app` with the `Apple Development` identity (the same team signs every file, so library validation applies as for a Developer ID): 189 Mach-O files and frameworks deepest first, then the app, hardened runtime (`flags=0x10000(runtime)`), secure timestamp, empty entitlements, about 40 s; `codesign --verify --deep --strict` passed, `check_bundle.py` OK (21 camlibs), `check_simulator.py` OK. No entitlement needed so far (`docs/RELEASING.md`, *Entitlements*). The copy was deleted |
 | `ruff check .` / `pyright` / `tools/check_hooks.py` | clean / 0 errors / all 7 hooks in place |
 | unittest (`QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests`) | 1020 tests OK (5 skipped, 1 expected failure), 17 min 6 s; includes `lr_tests.test_packaging` (18: `SignScriptTest` 6, `SignScriptRunTest` 5 on a made-up app with `LOBSTER_ROLL_SIGN_IDENTITY=-` or a made-up identity and profile) |
+
+## 2026-12-18, phase 10 docs (on top of `4a45b547`)
+
+Docs only, plus `tests/lr_tests/test_docs.py`. Run on the Mac (macOS 26.1, Apple Silicon, `.venv`).
+No build or signing step changed, so the app was not rebuilt.
+
+| Check | Result |
+|---|---|
+| `tests/lr_tests/test_docs.py` | 9 tests OK: every relative link and `#anchor` in `README.md`, `CONTRIBUTING.md`, `docs/USER_GUIDE.md` and `docs/RELEASING.md` resolves; the User Guide's film numbers match `MIN_STRIP_MM`, `RECOMMENDED_STRIP_MM`, `NIP_SPACING_MM`, `DEFAULT_LEADER_MM` and the 35 mm pitch, and it quotes the app's own texts; the three `RESULT:` lines are the script's; the app's, firmware's and SPEC's protocol versions agree |
+| `ruff check .` / `pyright` / `tools/check_hooks.py` | clean / 0 errors / all 7 hooks in place |
+| unittest (`QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests`) | 1029 tests OK (5 skipped, 1 expected failure), 17 min 7 s |

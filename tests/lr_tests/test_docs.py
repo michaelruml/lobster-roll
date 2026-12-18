@@ -1,6 +1,6 @@
 """The user and contributor docs: their links lead somewhere, and what they promise matches the code.
 
-README.md (Lobster Roll section), CONTRIBUTING.md, docs/USER_GUIDE.md and docs/RELEASING.md. Every
+README.md (Lobster Roll section), CONTRIBUTING.md, docs/USER_GUIDE.md, docs/RELEASING.md and docs/ROADMAP.md. Every
 relative link must name a file that exists and, with a `#fragment`, a heading in it (GitHub's anchors).
 The film numbers the User Guide spells out come from their constants, and the commands, labels and
 RESULT lines the docs quote must still be the code's.
@@ -14,7 +14,7 @@ from lobster_roll.advance import strategy, strip
 from lobster_roll.capture import page, roll_job
 
 REPO = Path(__file__).resolve().parents[2]
-DOCS = ("README.md", "CONTRIBUTING.md", "docs/USER_GUIDE.md", "docs/RELEASING.md")
+DOCS = ("README.md", "CONTRIBUTING.md", "docs/USER_GUIDE.md", "docs/RELEASING.md", "docs/ROADMAP.md")
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 FENCE = re.compile(r"^```.*?^```", re.S | re.M)
 

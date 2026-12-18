@@ -114,6 +114,24 @@ ROBOLOBSTER_URL=socket://localhost:5555 .venv/bin/python -m unittest discover -s
 Tests that need the switch set it with `unittest.mock.patch.dict(os.environ, ...)`, never in the
 shell that runs the suite; `tests/lr_tests/test_open_device.py` shows how.
 
+## End-to-end tests
+
+`tests/e2e/` runs the real Lobster Roll window on the simulated Robolobster and the simulated camera:
+manual capture, whole uncut 35 mm and 120 rolls, a short strip with its leader (and the app's refusal
+of anything under 215 mm), Resume after a disconnect, a jam, a slip and the end of the film, Calibrate
+and Check Calibration, and the hand-over to Convert with an export. Each scenario runs twice: on the
+in-process simulator (`LOBSTER_ROLL_SIMULATE=1`) and on a `SimServer` reached with `--device
+socket://…`. The film moves in real time, so the whole run takes about 30 minutes:
+
+```sh
+tools/run_e2e.sh                  # everything, offscreen; leaves nothing in $TMPDIR
+tools/run_e2e.sh -k inprocess     # pytest's own arguments are passed on
+```
+
+These are the only pytest tests (pytest and pytest-qt are in `requirements-dev.txt`); the folder has no
+`__init__.py`, so `python -m unittest discover -s tests` never collects them. CI runs them in the
+`e2e` job on Linux. How to write one: [SIMULATOR.md](SIMULATOR.md#writing-an-e2e-test).
+
 ## The Capture tab picture
 
 `docs/img/capture-tab.png` is made by `tests/lr_tests/test_capture_page_render.py`: it renders the

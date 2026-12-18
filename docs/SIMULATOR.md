@@ -197,3 +197,30 @@ opens the window on a simulator reached over TCP).
 
 The window follows the simulator through `subscribe` (the in-process simulator is watched the same
 way, at most 20 times a second) and stops following while it is hidden.
+
+## Writing an E2E test
+
+The end-to-end tests live in `tests/e2e/` and run with `tools/run_e2e.sh` (pytest and pytest-qt,
+offscreen). A test takes the `app` fixture from `tests/e2e/conftest.py` and runs once per mode:
+`inprocess` (`LOBSTER_ROLL_SIMULATE=1`) and `simserver` (a `SimServer(port=0)` with its control port,
+the app started with `--device socket://127.0.0.1:<port>`). The fixture builds the real window through
+the launcher (`lobster_roll.__main__.prepare()` and `install()`), with the test settings of
+`tests/support.py`, clicks Connect and waits for live view. `app` (`tests/e2e/e2e_app.py`) has:
+
+- `app.rig`: the simulator as a person at the bench handles it, the same control commands in both
+  modes (`ControlHandler` in process, `ControlClient` over TCP): `load(format, uncut=…, frames=…,
+  leader_mm=…)`, `fault("jam")`, `clear()`, and `truth()` / `film()` / `offset_mm()` for where the
+  film really is. Check results against this and the camera's shots (`app.frame_shots()`), never
+  against what the app believes.
+- `app.click(name)`, `app.type_number(field, value)`, `app.choose_format(name)`, `app.jog_to(offset)`
+  (the Manual panel's arrows, until the truth says the film is there): the page is driven as a person
+  drives it.
+- `app.start_roll(name, frames, per_strip)` and `app.answer(State.DONE, handle=…)`, which clicks
+  Continue on each question after `handle(prompt)` has done its part (`app.loading(format, …)` feeds
+  the strip in at "Load the strip").
+- `app.wait(cond, what, timeout_s)`: waits on the event loop, never a fixed sleep.
+
+Keep files inside `tmp_path` (the fixture points the Output and Manual folders there and empties it
+afterwards), and let `tools/run_e2e.sh` own the temporary folders: it fails when a run leaves a
+`dumbconvert-tests-*` or `pytest-of-*` folder behind.
+

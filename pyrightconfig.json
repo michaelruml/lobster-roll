@@ -2,6 +2,7 @@
   "include": [
     "lobster_roll",
     "tests/lr_tests",
+    "tests/e2e",
     "tests/conformance"
   ],
   "exclude": [
@@ -13,6 +14,7 @@
   ],
   "extraPaths": [
     "tests",
+    "tests/e2e",
     "vendor/negpy",
     "vendor/negpy-capture"
   ],

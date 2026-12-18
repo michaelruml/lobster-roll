@@ -140,10 +140,19 @@ def check_connection(device: str | None = None) -> int:
                 sim.close()
 
 
-def main():
-    args, rest = parse_args(sys.argv[1:])
+def prepare(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
+    """Read Lobster Roll's options from `argv` and pass the device address on as `LOBSTER_ROLL_DEVICE`.
+
+    Returns the options and the arguments left over for DumbConvert. `main()` starts with it, and the
+    end-to-end tests (tests/e2e/) build their window through it and `install()` the same way."""
+    args, rest = parse_args(argv)
     if args.device is not None:
-        os.environ[DEVICE_ENV] = args.device  # read by open_device(); survives the restart below
+        os.environ[DEVICE_ENV] = args.device  # read by open_device(); survives the restart in main()
+    return args, rest
+
+
+def main():
+    args, rest = prepare(sys.argv[1:])
     if args.check_connection:
         sys.exit(check_connection())
     sys.argv = [sys.argv[0], *rest]  # DumbConvert opens the rest as files and folders

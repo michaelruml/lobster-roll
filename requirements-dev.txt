@@ -4,3 +4,7 @@ ruff==0.17.5
 pyright==1.1.414
 # Validates the golden protocol examples against protocol/schema/ (tests/lr_tests/test_protocol_schema.py)
 jsonschema==4.26.0
+# The end-to-end tests in tests/e2e/ (the only pytest tests of Lobster Roll's own; everything else is
+# unittest). Run:  tools/run_e2e.sh
+pytest==9.2.0
+pytest-qt==4.5.0

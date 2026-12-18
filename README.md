@@ -28,6 +28,13 @@
   that port. A **Simulated Robolobster** badge on the Capture page and in the window title says when
   the app is not on a real Robolobster; see [docs/SIMULATOR.md](docs/SIMULATOR.md) and
   [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+- **Build the app:** `./packaging/build_lobster_roll.sh` builds `dist/Lobster Roll.app` and its zip
+  (Apple Silicon, signed ad hoc; needs PyInstaller in the venv, `uv pip install pyinstaller`, built
+  with 6.22.3). `.venv/bin/python packaging/check_bundle.py` checks that it finds its camera drivers,
+  and `.venv/bin/python packaging/check_simulator.py` that it runs on the simulated Robolobster. The
+  built app takes the same options as `python -m lobster_roll`: `open -a "Lobster Roll" --args --simulate`,
+  `--device socket://localhost:5555`, and `--robolobster-sim [--tcp PORT]` for the Simulator window
+  (`open -n -a "Lobster Roll" --args --robolobster-sim`). `packaging/build.sh` stays DumbConvert's.
 - **Checks:** with `requirements-dev.txt` installed, `.venv/bin/ruff check .` lints everything outside
   `vendor/`, and `.venv/bin/pyright` type-checks Lobster Roll's own code (`lobster_roll/` and
   `tests/lr_tests/`, see `pyrightconfig.json`).

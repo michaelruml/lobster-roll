@@ -105,13 +105,19 @@ git diff ORIG_HEAD HEAD -- packaging/build.sh .github/workflows/tests.yml
 
 | Upstream | Lobster Roll |
 |---|---|
-| `packaging/build.sh` | `packaging/build_lobster_roll.sh` (phase 10) |
+| `packaging/build.sh` | `packaging/build_lobster_roll.sh` |
 | `.github/workflows/tests.yml` | `.github/workflows/lobster-roll.yml` |
 
 To compare them side by side: `git diff --no-index .github/workflows/tests.yml .github/workflows/lobster-roll.yml`
-(and the same for the build scripts once `build_lobster_roll.sh` exists). Expected differences:
-the Python version, the extra installs (`requirements-dev.txt`, `vendor/negpy-capture[camera]`),
-pyright, the hook check, no Windows job.
+and `git diff --no-index packaging/build.sh packaging/build_lobster_roll.sh`. Expected differences in
+the workflows: the Python version, the extra installs (`requirements-dev.txt`, `vendor/negpy-capture[camera]`),
+pyright, the hook check, no Windows job. In the build scripts: the app's name, bundle ID and version
+(`lobster_roll.__version__`), the launcher (`packaging/launch_lobster_roll.py`), the extra collects
+(`lobster_roll` with its simulator, `gphoto2` and its `libgphoto2` driver tree, `negpy_capture`,
+`serial`), `slim_lobster_roll.py` instead of `slim.py`, `fix_dylibs_lobster_roll.py`, the licences folder
+and the zip's name. Upstream's `slim.py` is not copied: `packaging/slim_lobster_roll.py` imports it and
+calls its `main()`, `links()` and `is_macho()`, so a merge that renames those breaks the build (on
+purpose, loudly).
 
 ## Refresh `vendor/negpy-capture`
 

@@ -23,11 +23,13 @@ Only one body is opened: libgphoto2 takes the first camera on USB, whatever `Cam
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import tempfile
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +52,8 @@ from lobster_roll.camera.base import (
     NotRaw,
 )
 
-__all__ = ["BACKEND", "NEUTRAL_LIVE_VIEW_KEY", "GphotoBackend", "GphotoSession", "library_version", "route_library_log"]
+__all__ = ["BACKEND", "NEUTRAL_LIVE_VIEW_KEY", "DriverReport", "GphotoBackend", "GphotoSession", "driver_report",
+           "library_version", "route_library_log"]
 
 log = logging.getLogger("lobster_roll.camera.gphoto")
 
@@ -129,6 +132,47 @@ def route_library_log() -> Any:
     except ImportError:
         return None
     return gphoto2.use_python_logging()
+
+
+@dataclass(frozen=True)
+class DriverReport:
+    """What libgphoto2 found in this install (`driver_report()`)."""
+
+    camlibs_dir: str          # where libgphoto2 looks for camera drivers (python-gphoto2 sets CAMLIBS)
+    camlibs: int              # camera driver files (.so) there
+    iolibs: int               # port driver files (.so) in IOLIBS
+    models: int               # camera models libgphoto2 loaded from those drivers
+    ports: int                # ports libgphoto2's port drivers list right now (disk, usb, ...)
+    library: str              # library_version()
+    capture: str              # negpy_capture's version
+
+
+def driver_report() -> DriverReport:
+    """Load libgphoto2's camera and port drivers the way opening a camera does, and count them.
+
+    For the packaged app's bundle check (`LOBSTER_ROLL_CHECK_BUNDLE=1`, lobster_roll.__main__): a
+    bundle that lost the camlibs/iolibs tree, or a driver that cannot load, shows up here as 0.
+    Raises ImportError without python-gphoto2."""
+    import gphoto2
+    import negpy_capture  # noqa: F401  (proves the driver package is in the bundle)
+
+    def drivers(variable: str) -> tuple[str, int]:
+        folder = Path(os.environ.get(variable, ""))
+        return str(folder), len(list(folder.glob("*.so"))) if folder.is_dir() else 0
+
+    camlibs_dir, camlibs = drivers("CAMLIBS")
+    _, iolibs = drivers("IOLIBS")
+    abilities = gphoto2.CameraAbilitiesList()  # pyright: ignore[reportAttributeAccessIssue]  (not in the stubs)
+    abilities.load()
+    ports = gphoto2.PortInfoList()  # pyright: ignore[reportAttributeAccessIssue]
+    ports.load()
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        capture = version("negpy-capture")
+    except PackageNotFoundError:
+        capture = "unknown"
+    return DriverReport(camlibs_dir, camlibs, iolibs, abilities.count(), ports.count(), library_version(), capture)
 
 
 def _capabilities_for(gp: Any, driver: str) -> frozenset[Capability]:

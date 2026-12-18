@@ -14,6 +14,21 @@ to open) is left to DumbConvert:
   `LOBSTER_ROLL_DEVICE`, which `open_device()` reads.
 - `--check-connection`: connect to the Robolobster the app would use, run `hello`, print the device
   line and exit (0 when it answered, 1 when not), without starting Qt.
+- `--simulate`: the same as `LOBSTER_ROLL_SIMULATE=1`, for the packaged app, which Finder starts
+  without your environment: `open -a "Lobster Roll" --args --simulate`.
+- `--robolobster-sim [--tcp PORT]`: run the Robolobster simulator with its Simulator window instead of
+  the app, as `python -m lobster_roll.sim --gui [--tcp PORT]` does (default port 5555, control port
+  the next one up). Further arguments go to the simulator (`--fault ...`, `-v`). From the packaged
+  app: `open -n -a "Lobster Roll" --args --robolobster-sim`.
+
+Two checks for the packaged app (packaging/check_bundle.py and packaging/check_simulator.py run them),
+which has no interpreter of its own to run a check script with, in the style of DumbConvert's
+`DUMBCONVERT_SELFTEST`:
+
+- `LOBSTER_ROLL_CHECK_BUNDLE=1`: before Qt starts, load libgphoto2's camera and port drivers, print
+  how many there are and negpy_capture's version, and exit 0 when the camera drivers are there.
+- `LOBSTER_ROLL_CHECK_SIMULATOR=1`: build the window offscreen on the in-process simulator, connect,
+  print whether the Simulated Robolobster badge is shown and the device line, and exit 0 only when it is.
 
 With the in-process simulator (`LOBSTER_ROLL_SIMULATE=1` and no device address) the window gets a
 **Simulator** menu with "Show Simulator…", which opens the Simulator window (`lobster_roll/sim/window.py`).
@@ -29,13 +44,17 @@ from typing import TYPE_CHECKING
 
 import dumbconvert.app as dc
 
-from . import APP_NAME, DEVICE_ENV, DEVICE_NAME, simulating
+from . import APP_NAME, DEVICE_ENV, DEVICE_NAME, SIMULATE_ENV, simulating
 
 if TYPE_CHECKING:
     from PySide6.QtGui import QAction
+    from PySide6.QtWidgets import QApplication
 
     from lobster_roll.device.client import RobolobsterClient
 
+CHECK_BUNDLE_ENV = "LOBSTER_ROLL_CHECK_BUNDLE"        # "1": the packaged app's bundle check, see the module doc
+CHECK_SIMULATOR_ENV = "LOBSTER_ROLL_CHECK_SIMULATOR"  # "1": the packaged app's simulator check
+CHECK_TIMEOUT_S = 30.0                                # the simulator check's wait for hello
 
 def install():
     """Gives the app Lobster Roll's name and installs Lobster Roll's hooks. Call before dc.main()."""
@@ -96,7 +115,26 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
         action="store_true",
         help=f"connect to the {DEVICE_NAME}, run hello, print what answered and exit",
     )
+    parser.add_argument(
+        "--simulate",
+        action="store_true",
+        help=f"use the simulated {DEVICE_NAME} and camera, as {SIMULATE_ENV}=1 does",
+    )
+    parser.add_argument(
+        "--robolobster-sim",
+        action="store_true",
+        help=f"run the {DEVICE_NAME} simulator with its Simulator window instead of the app "
+        "(as python -m lobster_roll.sim --gui); further arguments go to the simulator",
+    )
+    parser.add_argument(
+        "--tcp",
+        type=int,
+        metavar="PORT",
+        help="with --robolobster-sim: the simulator's TCP port (default 5555; the control port is the next one)",
+    )
     args, rest = parser.parse_known_args(argv)
+    if args.tcp is not None and not args.robolobster_sim:
+        parser.error("--tcp goes with --robolobster-sim")
     if args.device is not None:
         from lobster_roll.device import DeviceAddressError, check_address
 
@@ -149,7 +187,93 @@ def prepare(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     args, rest = parse_args(argv)
     if args.device is not None:
         os.environ[DEVICE_ENV] = args.device  # read by open_device(); survives the restart in main()
+    if args.simulate:
+        os.environ[SIMULATE_ENV] = "1"        # read by simulating(); survives the restart too
     return args, rest
+
+
+def robolobster_sim_args(args: argparse.Namespace, rest: list[str]) -> list[str]:
+    """`--robolobster-sim [--tcp PORT] [more]` as `python -m lobster_roll.sim` takes it: `--gui`, the port, the rest."""
+    return ["--gui", *(["--tcp", str(args.tcp)] if args.tcp is not None else []), *rest]
+
+
+def run_robolobster_sim(argv: list[str]) -> int:
+    """The simulator with its Simulator window, the same entry point as `python -m lobster_roll.sim`."""
+    from lobster_roll.sim.__main__ import main as sim_main
+
+    return sim_main(argv)
+
+
+def check_bundle() -> int:
+    """`LOBSTER_ROLL_CHECK_BUNDLE=1`: libgphoto2's drivers and negpy_capture, before Qt starts. 0 when
+    the camera drivers are there."""
+    from lobster_roll.camera.gphoto_backend import driver_report
+
+    try:
+        report = driver_report()
+    except ImportError as e:
+        print(f"camlibs: 0 (python-gphoto2 is missing: {e})")
+        return 1
+    print(f"camlibs: {report.camlibs} camera drivers in {report.camlibs_dir}, {report.models} camera models")
+    print(f"iolibs: {report.iolibs} port drivers, {report.ports} ports")
+    print(f"libgphoto2: {report.library}")
+    print(f"negpy_capture: {report.capture}")
+    return 0 if report.camlibs > 0 else 1
+
+
+def _qt_app() -> QApplication:
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if not isinstance(app, QApplication):
+        app = QApplication(sys.argv[:1])
+    app.setApplicationName(APP_NAME)
+    return app
+
+
+def check_simulator(timeout_s: float = CHECK_TIMEOUT_S) -> int:
+    """`LOBSTER_ROLL_CHECK_SIMULATOR=1`: the window, offscreen, on the in-process simulator. Connects as
+    Connect does, prints whether the Simulated Robolobster badge is shown and the device line, and
+    returns 0 only when the badge is shown."""
+    import time
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ[SIMULATE_ENV] = "1"
+    install()
+    app = _qt_app()
+    from .capture.page import LINK_BADGES
+
+    win = dc.MainWindow()
+    manual = win.capture_manual
+    try:
+        win.show()
+        win.set_tab(4)                                # the Capture tab, where the badge is
+        manual.connect_device()
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline and (win.capture_page.connecting or not win.capture_page.connected):
+            app.processEvents()
+            if not win.capture_page.connecting and not win.capture_page.connected:
+                break                                 # the connection failed: the page says why
+            time.sleep(0.02)
+        badge = win.capture_page.link_badge
+        shown = win.capture_page.connected and badge.isVisible() and badge.text() == LINK_BADGES["simulator"][0]
+        print(f"SIMULATED {DEVICE_NAME} badge: {'shown' if shown else 'not shown'}")
+        client = manual.client
+        if client is not None and client.info is not None:
+            print(device_line(client))
+        else:
+            print(f"hello: no answer ({win.statusBar().currentMessage() or 'not connected'})")
+        return 0 if shown else 1
+    finally:
+        client = manual.client
+        sim = getattr(getattr(client, "transport", None), "sim", None)
+        win.capture_roll.shutdown()
+        manual.shutdown()
+        if sim is not None:
+            sim.close()
+        win.hide()                                    # not close(): closeEvent would remove a real recovery file
+        win.deleteLater()
+        app.processEvents()
 
 
 def start_logging():
@@ -164,9 +288,15 @@ def start_logging():
 
 
 def main():
+    if os.environ.get(CHECK_BUNDLE_ENV) == "1":
+        sys.exit(check_bundle())
     args, rest = prepare(sys.argv[1:])
+    if args.robolobster_sim:
+        sys.exit(run_robolobster_sim(robolobster_sim_args(args, rest)))
     if args.check_connection:
         sys.exit(check_connection())
+    if os.environ.get(CHECK_SIMULATOR_ENV) == "1":
+        sys.exit(check_simulator())
     sys.argv = [sys.argv[0], *rest]  # DumbConvert opens the rest as files and folders
     # DumbConvert's main() starts again as `python -m dumbconvert` when MallocSpaceEfficient is
     # not set (macOS memory, see main() in dumbconvert/app.py), which would lose the name set

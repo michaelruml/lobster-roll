@@ -160,3 +160,20 @@ by hand, so the phase gate ran on the Mac (macOS 26.1, Apple Silicon, `.venv`, P
 
 Older scratch still in `$TMPDIR`, left alone because it predates the gate: three `dumbconvert-tests-*`
 folders from 2026-12-17 19:58–20:57 (about 410 MB each) and `pytest-of-michaelruml` from 2026-12-16 (3.7 GB).
+
+## 2026-12-18, phase 10 build script (on top of `6af705e7`)
+
+`packaging/build_lobster_roll.sh` is not a CI job (it needs a Mac with the app's venv), so it and the
+two checks of the built app ran on the Mac (macOS 26.1, Apple Silicon, `.venv`, Python 3.13, PyInstaller
+6.22.3 installed into the venv for this, python-gphoto2 2.6.4 / libgphoto2 2.5.34).
+
+| Check | Result |
+|---|---|
+| `./packaging/build_lobster_roll.sh` | built `dist/Lobster Roll.app` (182 MB) and `dist/Lobster-Roll-0.0.1-macos-arm64.zip`, about 35 s; `slim.py` removed 122 files (45.4 MB), `slim_lobster_roll.py` then 114 links left pointing at them; liblcms2 repointed at imagecodecs' copy with no missing symbols; Info.plist `CFBundleShortVersionString` 0.0.1, `CFBundleIdentifier` `cz.lobsterholder.lobsterroll` (placeholder); `Contents/Resources/licenses/` holds `LICENSE`, `NOTICE.md`, `LGPL-2.1.txt`, `LGPL-3.0.txt`, `README.md` |
+| `codesign --verify --deep --strict --verbose=2 "dist/Lobster Roll.app"` | passes (ad-hoc). Before `slim_lobster_roll.py` it failed with "No such file or directory": the 114 dangling links |
+| `packaging/check_bundle.py` | OK: 21 camera drivers in the bundle's `gphoto2/libgphoto2/camlibs`, 2797 camera models, 4 port drivers, 7 ports, negpy_capture 0.71.1 |
+| `packaging/check_simulator.py` | OK: "SIMULATED Robolobster badge: shown", "Robolobster 0.1.0 (hw SIM, serial 51D000000001, protocol 1.0, not calibrated) at the in-process simulator, simulated", about 1 s |
+| `--robolobster-sim --tcp 0` (bundled, offscreen) | served the simulator and its control port; `python -m lobster_roll --device socket://127.0.0.1:<port> --check-connection` got hello from it; stopped afterwards |
+| `ruff check .` / `pyright` / `tools/check_hooks.py` | clean / 0 errors / all 7 hooks in place |
+| `shellcheck packaging/build_lobster_roll.sh` | clean |
+| unittest (`QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests`) | 1009 tests OK (5 skipped, 1 expected failure), 17 min 3 s; includes the new `lr_tests.test_launch_options` (15) and `lr_tests.test_packaging` (7) |

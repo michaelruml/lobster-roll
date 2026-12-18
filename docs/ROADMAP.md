@@ -17,21 +17,23 @@ The rules that hold for every increment:
 
 | # | Increment | Depends on | Issue |
 |---|---|---|---|
-| 1 | [Histogram in the Capture tab](#1-histogram-in-the-capture-tab) | — | — |
-| 2 | [Frame detection v1](#2-frame-detection-v1) | — | — |
-| 3 | [End-of-film and jam detection](#3-end-of-film-and-jam-detection) | 2 | — |
-| 4 | [Live Roll analysis](#4-live-roll-analysis) | — | — |
-| 5 | [Focus helpers](#5-focus-helpers) | — | — |
-| 6 | [Camera breadth](#6-camera-breadth) | — | — |
-| 7 | [ImageCaptureCore fallback backend](#7-imagecapturecore-fallback-backend) | — | — |
-| 8 | [Vendor SDK helpers](#8-vendor-sdk-helpers) | 7 | — |
-| 9 | [Firmware over the app](#9-firmware-over-the-app) | — | — |
-| 10 | [Optional film sensor hardware](#10-optional-film-sensor-hardware) | 3 | — |
-| 11 | [Single-cable setup](#11-single-cable-setup) | — | — |
-| 12 | [Linux packaging](#12-linux-packaging) | a stable macOS release | — |
-| 13 | [Upstreaming an "extra tab" hook](#13-upstreaming-an-extra-tab-hook) | — | — |
+| 1 | [Histogram in the Capture tab](#1-histogram-in-the-capture-tab) | — | [#1](https://github.com/michaelruml/lobster-roll/issues/1) |
+| 2 | [Frame detection v1](#2-frame-detection-v1) | — | [#2](https://github.com/michaelruml/lobster-roll/issues/2) |
+| 3 | [End-of-film and jam detection](#3-end-of-film-and-jam-detection) | 2 | [#3](https://github.com/michaelruml/lobster-roll/issues/3) |
+| 4 | [Live Roll analysis](#4-live-roll-analysis) | — | [#4](https://github.com/michaelruml/lobster-roll/issues/4) |
+| 5 | [Focus helpers](#5-focus-helpers) | — | [#5](https://github.com/michaelruml/lobster-roll/issues/5) |
+| 6 | [Camera breadth](#6-camera-breadth) | — | [#6](https://github.com/michaelruml/lobster-roll/issues/6) |
+| 7 | [ImageCaptureCore fallback backend](#7-imagecapturecore-fallback-backend) | — | [#7](https://github.com/michaelruml/lobster-roll/issues/7) |
+| 8 | [Vendor SDK helpers](#8-vendor-sdk-helpers) | 7 | [#8](https://github.com/michaelruml/lobster-roll/issues/8) |
+| 9 | [Firmware over the app](#9-firmware-over-the-app) | — | [#9](https://github.com/michaelruml/lobster-roll/issues/9) |
+| 10 | [Optional film sensor hardware](#10-optional-film-sensor-hardware) | 3 | [#10](https://github.com/michaelruml/lobster-roll/issues/10) |
+| 11 | [Single-cable setup](#11-single-cable-setup) | — | [#11](https://github.com/michaelruml/lobster-roll/issues/11) |
+| 12 | [Linux packaging](#12-linux-packaging) | a stable macOS release | [#12](https://github.com/michaelruml/lobster-roll/issues/12) |
+| 13 | [Upstreaming an "extra tab" hook](#13-upstreaming-an-extra-tab-hook) | — | [#13](https://github.com/michaelruml/lobster-roll/issues/13) |
 
 ## 1. Histogram in the Capture tab
+
+Issue: [#1](https://github.com/michaelruml/lobster-roll/issues/1).
 
 **Goal.** See exposure and clipping while setting up a roll, before the first frame is wasted:
 an R/G/B histogram of the live view, then of the RAW after each capture, with a clipping warning.
@@ -61,6 +63,8 @@ an R/G/B histogram of the live view, then of the RAW after each capture, with a 
 - A slow-paint test: with live view at full rate, at most one histogram is pending.
 
 ## 2. Frame detection v1
+
+Issue: [#2](https://github.com/michaelruml/lobster-roll/issues/2).
 
 **Goal.** Replace the `FrameDetection` stub in `lobster_roll/advance/strategy.py` (which today moves by
 the fixed pitch and says "Frame detection is coming in a later version.") with a detector that finds
@@ -102,6 +106,8 @@ already understands (`Verdict.FRAME`, `NO_FILM`, `JAM`; `Correction.offset_mm`, 
 
 ## 3. End-of-film and jam detection
 
+Issue: [#3](https://github.com/michaelruml/lobster-roll/issues/3).
+
 **Goal.** End a Roll scan by itself when the film runs out, and stop on a jam, from frame detection
 alone, with no hardware sensor.
 
@@ -121,6 +127,8 @@ the job ends or pauses at the right frame, with the right message, on 35 mm and 
 and on cut strips. A thin, almost clear frame is not taken for "no film".
 
 ## 4. Live Roll analysis
+
+Issue: [#4](https://github.com/michaelruml/lobster-roll/issues/4).
 
 **Goal.** Show converted thumbnails while the roll is being scanned, so a bad exposure or a
 mis-loaded strip shows up early, without re-running DumbConvert's whole-roll `analyze_roll`
@@ -142,6 +150,8 @@ with a patch); the hand-off result is identical to today's.
 
 ## 5. Focus helpers
 
+Issue: [#5](https://github.com/michaelruml/lobster-roll/issues/5).
+
 **Goal.** Make focusing on the film grain quick and repeatable.
 
 **Scope.**
@@ -160,6 +170,8 @@ and fake magnifier/focus widgets: the meter peaks at the in-focus position, the 
 it was aimed, and a body without the widgets hides the controls. Then the D810 on the bench.
 
 ## 6. Camera breadth
+
+Issue: [#6](https://github.com/michaelruml/lobster-roll/issues/6).
 
 **Goal.** Move Fujifilm, OM System and Panasonic from "expected to work" to tested and documented
 ([CAMERAS.md](CAMERAS.md)), handle Sony's mode-2 shutter, and keep up with libgphoto2.
@@ -181,6 +193,8 @@ Fuji body whose buffer fills unless shots are deleted, a Sony mode-2 body that o
 a slow Panasonic capture within the timeout. Then a bench checklist per body, recorded in CAMERAS.md.
 
 ## 7. ImageCaptureCore fallback backend
+
+Issue: [#7](https://github.com/michaelruml/lobster-roll/issues/7).
 
 **Goal.** A camera backend for when libgphoto2 cannot hold the camera on macOS (`ptpcamerad`, error
 -53, and Quit X / Reconnect does not help), built on ImageCaptureCore, which works alongside the daemon.
@@ -204,6 +218,8 @@ dying. D810 Remote's `FakeD810` covers the Swift side. Then the D810 with `ptpca
 
 ## 8. Vendor SDK helpers
 
+Issue: [#8](https://github.com/michaelruml/lobster-roll/issues/8).
+
 **Goal.** Reach bodies or features that libgphoto2 cannot, through the vendors' own SDKs, without
 putting proprietary code in a GPLv3 app.
 
@@ -220,6 +236,8 @@ putting proprietary code in a GPLv3 app.
 or refuses gives a clear message and falls back to libgphoto2.
 
 ## 9. Firmware over the app
+
+Issue: [#9](https://github.com/michaelruml/lobster-roll/issues/9).
 
 **Goal.** Update the Robolobster firmware from Lobster Roll, without `idf.py`, a terminal or the
 BOOT button.
@@ -243,6 +261,8 @@ tested in QEMU where it can be, then on a board.
 
 ## 10. Optional film sensor hardware
 
+Issue: [#10](https://github.com/michaelruml/lobster-roll/issues/10).
+
 **Goal.** An optional sensor for "film present" and end of film, for users who want certainty
 without relying on the camera.
 
@@ -262,6 +282,8 @@ says which).
 
 ## 11. Single-cable setup
 
+Issue: [#11](https://github.com/michaelruml/lobster-roll/issues/11).
+
 **Goal.** One cable from the computer for the light, the camera and the Robolobster.
 
 **Scope.**
@@ -280,6 +302,8 @@ Then the bench: current measured on each port with the motors at the hand-over.
 
 ## 12. Linux packaging
 
+Issue: [#12](https://github.com/michaelruml/lobster-roll/issues/12).
+
 **Goal.** A Linux build (Flatpak or AppImage) once the macOS release is stable.
 
 **Scope.**
@@ -296,6 +320,8 @@ Then the bench: current measured on each port with the motors at the hand-over.
 simulator over TCP, offscreen; then a real Linux machine with the Robolobster and a camera.
 
 ## 13. Upstreaming an "extra tab" hook
+
+Issue: [#13](https://github.com/michaelruml/lobster-roll/issues/13).
 
 **Goal.** Fewer Lobster Roll hooks in DumbConvert's `app.py`, so merges from upstream stay cheap.
 

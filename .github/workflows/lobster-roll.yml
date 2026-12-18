@@ -5,7 +5,8 @@
 # (tests/e2e/, tools/run_e2e.sh). The firmware job builds the Robolobster firmware
 # (both ESP-IDF profiles) and runs its host unit tests; the firmware-qemu job runs the protocol
 # conformance suite against the uart build in Espressif QEMU. The Wokwi simulation runs nightly in
-# wokwi.yml instead, because of its CI-minute quota. A later phase adds the Linux-portability job here.
+# wokwi.yml instead, because of its CI-minute quota. The portability job checks that Lobster Roll stays
+# runnable on Linux: no macOS-only import, its own tests and the simulators there.
 # The macOS test job does not run on push or pull request: GitHub's macOS arm64 runners are often
 # unavailable, and a job that is never picked up fails the whole run. It runs only by hand;
 # the phase gates run the same tests on the Mac (docs/CI-LOCAL.md).
@@ -95,6 +96,69 @@ jobs:
           for _ in $(seq 50); do grep -q "^listening" sim.log && break; sleep 0.2; done
           cat sim.log
           status=0
+          ROBOLOBSTER_URL=socket://localhost:5555 \
+            python -m unittest discover -s tests -p "test_*conformance*.py" -v || status=$?
+          kill "$sim"
+          exit "$status"
+
+  portability:
+    # Linux portability: Lobster Roll is developed on a Mac, but `import lobster_roll` must never pull in
+    # a macOS-only module (tools/check_portable_imports.py), and its whole own test suite must pass on
+    # Linux, offscreen, on the simulated Robolobster and camera: tests/lr_tests, the conformance suite
+    # against the in-process and the TCP simulator, and the launcher's own simulator checks.
+    # The test job above also runs DumbConvert's tests; this one is Lobster Roll's alone.
+    name: portability (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: vendor/negpy/negpy_core
+
+      - name: Qt's system libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+
+      # As the test job installs.
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+          pip install ./vendor/negpy/negpy_core
+          pip install --no-deps -e ./vendor/negpy
+          pip install -e './vendor/negpy-capture[camera]'
+
+      - name: No macOS-only imports
+        run: python tools/check_portable_imports.py
+
+      # tests/ stays the top level, as in `discover -s tests`, so the tests import the same way.
+      - name: Lobster Roll tests (tests/lr_tests)
+        run: python -m unittest discover -s tests/lr_tests -t tests -v
+
+      - name: Protocol conformance (loop://sim)
+        run: python -m unittest discover -s tests -p "test_*conformance*.py" -v
+
+      # The app the way a user tries it without hardware: `--simulate` (the window, offscreen, with the
+      # Simulated Robolobster badge), then the simulator served over TCP with `--robolobster-sim`, the
+      # app's `--check-connection` against it, and the conformance suite in real time.
+      - name: Simulators (launcher checks and socket://localhost:5555)
+        run: |
+          LOBSTER_ROLL_CHECK_SIMULATOR=1 python -m lobster_roll --simulate
+          python -m lobster_roll --robolobster-sim --tcp 5555 > sim.log 2>&1 &
+          sim=$!
+          for _ in $(seq 100); do grep -q "^listening" sim.log && break; sleep 0.2; done
+          cat sim.log
+          status=0
+          python -m lobster_roll --device socket://localhost:5555 --check-connection || status=$?
           ROBOLOBSTER_URL=socket://localhost:5555 \
             python -m unittest discover -s tests -p "test_*conformance*.py" -v || status=$?
           kill "$sim"

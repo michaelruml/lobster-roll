@@ -205,3 +205,16 @@ No build or signing step changed, so the app was not rebuilt.
 | `tests/lr_tests/test_docs.py` | 9 tests OK: every relative link and `#anchor` in `README.md`, `CONTRIBUTING.md`, `docs/USER_GUIDE.md` and `docs/RELEASING.md` resolves; the User Guide's film numbers match `MIN_STRIP_MM`, `RECOMMENDED_STRIP_MM`, `NIP_SPACING_MM`, `DEFAULT_LEADER_MM` and the 35 mm pitch, and it quotes the app's own texts; the three `RESULT:` lines are the script's; the app's, firmware's and SPEC's protocol versions agree |
 | `ruff check .` / `pyright` / `tools/check_hooks.py` | clean / 0 errors / all 7 hooks in place |
 | unittest (`QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests`) | 1029 tests OK (5 skipped, 1 expected failure), 17 min 7 s |
+
+## 2026-12-18, phase 10 Linux portability job (on top of `9cb3aa6b`)
+
+The new *portability* job in `lobster-roll.yml` runs on GitHub (ubuntu-latest); its steps were first
+rehearsed on the Mac (macOS 26.1, Apple Silicon, `.venv`), where the macOS-only check has teeth.
+
+| Check | Result |
+|---|---|
+| `tools/check_portable_imports.py` | OK: 41 `lobster_roll` modules imported on darwin, nothing macOS-only (`_scproxy`, which `urllib.request` imports for itself on macOS, is allowed) |
+| `python -m unittest discover -s tests/lr_tests -t tests` (the job's step) | 756 tests OK, 7 min 52 s; includes the new `lr_tests.test_check_portable_imports` (7) |
+| `LOBSTER_ROLL_CHECK_SIMULATOR=1 python -m lobster_roll --simulate` | "SIMULATED Robolobster badge: shown", hello from the in-process simulator, exit 0 |
+| `--robolobster-sim --tcp 5555`, then `--device socket://localhost:5555 --check-connection` and the conformance suite over it | hello answered; 42 tests OK (5 skipped), 51 s; the simulator stopped on `kill` |
+| `ruff check .` / `pyright` / `tools/check_hooks.py` / `actionlint` | clean / 0 errors / all 7 hooks in place / clean |

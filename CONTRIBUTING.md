@@ -102,6 +102,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests   # eve
 .venv/bin/ruff check .
 .venv/bin/pyright                          # lobster_roll/ and tests/lr_tests/ only
 .venv/bin/python tools/check_hooks.py      # the hooks into DumbConvert's files
+.venv/bin/python tools/check_portable_imports.py   # importing lobster_roll pulls in nothing macOS-only
 ```
 
 - Lobster Roll's tests go in `tests/lr_tests/` and use `unittest`; the end-to-end tests in `tests/e2e/`
@@ -112,8 +113,13 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests   # eve
 - A new Robolobster error code or camera error class needs its user message in
   `lobster_roll/messages.py`, saying what to do next; `tests/lr_tests/test_messages.py` fails until it
   has one.
-- CI is `.github/workflows/lobster-roll.yml`. While GitHub Actions are not enabled on the fork, its
-  steps are run locally and recorded in [docs/CI-LOCAL.md](docs/CI-LOCAL.md).
+- Keep Lobster Roll portable to Linux: no macOS-only import (PyObjC, `AppKit`, …) anywhere in
+  `lobster_roll/`, even behind a platform check at module level; do macOS-only work inside a function
+  that checks `sys.platform` first. CI's *portability* job runs `tools/check_portable_imports.py` and
+  Lobster Roll's tests on Linux with the simulators.
+- CI is `.github/workflows/lobster-roll.yml` (GitHub Actions, since 2026-12-17). Jobs GitHub cannot run
+  (the macOS test job is started only by hand) are run on the Mac and recorded in
+  [docs/CI-LOCAL.md](docs/CI-LOCAL.md).
 
 ### Hooks
 

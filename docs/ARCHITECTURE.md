@@ -230,6 +230,8 @@ stateDiagram-v2
 ## Platform policy
 
 - **macOS** is the platform for v0.
-- **Linux** is kept portable: no macOS-only import at module top level anywhere outside
-  `lobster_roll/camera/macos*`. CI runs the tests on Linux too.
+- **Linux** is kept portable: importing `lobster_roll` (any of its modules) never imports a macOS-only
+  module, not even in `lobster_roll/camera/macos*`; macOS-only work runs inside functions that check
+  the platform first (`camera/macos_claim.py` runs `/bin/ps` that way). `tools/check_portable_imports.py`
+  checks it, and CI's *portability* job runs it on Linux with Lobster Roll's tests and the simulators.
 - **Windows** is out of scope for now.

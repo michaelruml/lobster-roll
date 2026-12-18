@@ -34,7 +34,9 @@
   and `.venv/bin/python packaging/check_simulator.py` that it runs on the simulated Robolobster. The
   built app takes the same options as `python -m lobster_roll`: `open -a "Lobster Roll" --args --simulate`,
   `--device socket://localhost:5555`, and `--robolobster-sim [--tcp PORT]` for the Simulator window
-  (`open -n -a "Lobster Roll" --args --robolobster-sim`). `packaging/build.sh` stays DumbConvert's.
+  (`open -n -a "Lobster Roll" --args --robolobster-sim`). Then `./packaging/sign_and_notarize.sh` signs
+  it with a Developer ID and notarises it when that is set up, else keeps it ad hoc; its last line says
+  which ([docs/RELEASING.md](docs/RELEASING.md)). `packaging/build.sh` stays DumbConvert's.
 - **Checks:** with `requirements-dev.txt` installed, `.venv/bin/ruff check .` lints everything outside
   `vendor/`, and `.venv/bin/pyright` type-checks Lobster Roll's own code (`lobster_roll/` and
   `tests/lr_tests/`, see `pyrightconfig.json`).

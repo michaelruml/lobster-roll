@@ -1,0 +1,88 @@
+# Releasing Lobster Roll
+
+How a release build of `Lobster Roll.app` is made and signed. The full release checklist follows in a
+later phase-10 step; this page already covers signing, which everything else builds on.
+
+## Build, then sign
+
+```bash
+./packaging/build_lobster_roll.sh            # dist/Lobster Roll.app and its zip, signed ad hoc
+./packaging/sign_and_notarize.sh             # Developer ID + notarisation when set up, else stays ad hoc
+.venv/bin/python packaging/check_bundle.py   # finds its camera drivers
+.venv/bin/python packaging/check_simulator.py  # runs on the simulated Robolobster, badge shown
+```
+
+`sign_and_notarize.sh` takes the app's path as an optional argument (default `dist/Lobster Roll.app`).
+It picks its signing path itself and never fails because credentials are missing.
+
+### What it looks for
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `LOBSTER_ROLL_SIGN_IDENTITY` | The identity to sign with, by name or SHA-1 as `security find-identity -v -p codesigning` lists it. `-` keeps the ad-hoc signature on purpose. | The first `Developer ID Application: …` identity in the keychain. An `Apple Development` identity does not count: it cannot sign an app for distribution outside the App Store. |
+| `LOBSTER_ROLL_NOTARY_PROFILE` | The `notarytool` keychain profile. Checked read-only with `xcrun notarytool history --keychain-profile …`; an error counts as missing. | `lobster-roll-notary` |
+
+The script never creates or stores credentials.
+
+### The two paths
+
+**Developer ID path** (an identity **and** the notary profile found):
+
+1. Re-signs every Mach-O file in the bundle and every `.framework`, deepest first (dylibs, the `.so`
+   camera and port drivers, the Python library, Qt's frameworks), then the app itself, with
+   `codesign --force --options runtime --timestamp --entitlements packaging/entitlements.plist`.
+   No `--deep`: the hardened runtime needs inside-out signing.
+2. Runs the signed app's bundle check (`packaging/check_bundle.py`, `LOBSTER_ROLL_CHECK_BUNDLE=1`). If it
+   fails, the app stays signed but is not sent for notarisation (see *Entitlements*).
+3. Zips the app with `ditto` and sends it with `xcrun notarytool submit … --wait`.
+4. On success: `xcrun stapler staple`, `xcrun stapler validate`, `spctl -a -vv -t exec`, and the release
+   zip (`dist/Lobster-Roll-<version>-macos-arm64.zip`) is made again from the stapled app.
+5. If notarisation is rejected or invalid, the script prints `xcrun notarytool log <id>` and leaves the
+   app Developer-ID-signed but not notarised. **This does not fail the script**: the fix usually needs
+   Michael (entitlements, an Apple agreement, the account). Say plainly in the release notes or the phase
+   report that notarisation failed, and why.
+
+**Ad-hoc path** (either missing): keeps the ad-hoc signature `build_lobster_roll.sh` applied
+(`codesign --force --deep -s -`, as upstream's `build.sh`), names exactly what is missing and prints the
+one-time setup below, then exits 0. An ad-hoc build is for testing only.
+
+**Always last:** `codesign --verify --deep --strict --verbose=2`. The script exits non-zero only when
+this fails (or when there is no app to sign).
+
+### The RESULT line
+
+The script's last line is always one of:
+
+| Line | Meaning | Release it? |
+|---|---|---|
+| `RESULT: developer-id-signed, notarised` | Signed, notarised, ticket stapled. Opens normally on any Mac. | Yes |
+| `RESULT: developer-id-signed, NOT notarised (<why>)` | Signed, but notarisation failed or was not attempted; the reason is in brackets and the log above it. Gatekeeper still blocks it on other Macs. | No |
+| `RESULT: ad-hoc signed (not for distribution)` | No Developer ID set up (or `LOBSTER_ROLL_SIGN_IDENTITY=-`). Blocked by Gatekeeper the first time on any other Mac. | No, testing only |
+
+## Developer ID setup
+
+Michael already has an Apple Developer Program membership (used for Caroline and Setlist), so no
+enrolment is needed. Once per Mac:
+
+1. **Developer ID Application certificate** (only the account holder can create it): Xcode › Settings ›
+   Accounts › select the team › Manage Certificates… › + › Developer ID Application. Or create it at
+   developer.apple.com › Certificates and install it in the login keychain. Check with
+   `security find-identity -v -p codesigning`.
+2. **Notary profile:** create an app-specific password at account.apple.com, then run
+   `xcrun notarytool store-credentials lobster-roll-notary --apple-id <Apple ID> --team-id <Team ID>`
+   and type the password when asked. It goes into the keychain; never put it on the command line or in
+   the repository.
+
+Then run `./packaging/sign_and_notarize.sh` again.
+
+## Entitlements
+
+`packaging/entitlements.plist` is empty on purpose: no sandbox and no hardened-runtime exceptions. Add
+`com.apple.security.cs.allow-unsigned-executable-memory` or `com.apple.security.cs.disable-library-validation`
+only if the signed app fails its bundle check, and record here which one and why.
+
+Checked 2026-12-18 on a copy of the app, signed inside-out under the hardened runtime with the
+`Apple Development` identity (the same team signs every binary, so library validation applies exactly as
+for a Developer ID): `codesign --verify --deep --strict` passed, `check_bundle.py` found 21 camera
+drivers, and `check_simulator.py` showed the SIMULATED Robolobster badge. No entitlement is needed so far.
+Notarisation itself has not run yet (no Developer ID on this Mac).

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Entitlements for the hardened runtime (packaging/sign_and_notarize.sh). Empty on purpose: no sandbox,
+     and no exceptions until a signed launch shows one is needed. docs/RELEASING.md says why each entry
+     added later is there. -->
+<plist version="1.0">
+<dict/>
+</plist>

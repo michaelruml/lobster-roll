@@ -1,12 +1,18 @@
 """packaging/build_lobster_roll.sh and its helpers, without building: what the script must pass to
 PyInstaller, and the link clean-up after upstream's slim.py. The build itself, and the checks of the built
 app (packaging/check_bundle.py, packaging/check_simulator.py), run on a Mac; see docs/CI-LOCAL.md.
+packaging/sign_and_notarize.sh: its signing order and its ad-hoc path on a small made-up app (macOS only);
+the Developer ID path needs credentials and is recorded in docs/CI-LOCAL.md.
 """
 
 import contextlib
 import importlib.util
 import io
+import os
+import plistlib
 import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +21,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 PACKAGING = REPO / "packaging"
 BUILD = PACKAGING / "build_lobster_roll.sh"
+SIGN = PACKAGING / "sign_and_notarize.sh"
+ON_MAC = sys.platform == "darwin" and shutil.which("codesign") is not None
 
 
 def load(name: str):
@@ -100,6 +108,109 @@ class SlimLinksTest(unittest.TestCase):
     def test_no_binaries_no_broken_references(self):
         (self.app / "Contents" / "Frameworks" / "readme.txt").write_text("not a binary")
         self.assertEqual(self.slim.broken_references(self.app), [])
+
+
+class SignScriptTest(unittest.TestCase):
+    def test_entitlements_start_empty(self):
+        with open(PACKAGING / "entitlements.plist", "rb") as f:
+            self.assertEqual(plistlib.load(f), {})
+
+    def test_developer_id_signing_is_hardened_inside_out_and_never_deep(self):
+        text = SIGN.read_text(encoding="utf-8")
+        sign_app = text[text.index("sign_app() {"):text.index("\n}\n", text.index("sign_app() {"))]
+        self.assertIn("--force --options runtime --timestamp --entitlements \"$ENTITLEMENTS\" --sign \"$identity\"",
+                      sign_app)
+        self.assertNotIn("--deep", sign_app)
+        self.assertIn("sign_order", sign_app)
+
+    def test_it_finds_its_credentials_read_only(self):
+        text = SIGN.read_text(encoding="utf-8")
+        for needle in ("LOBSTER_ROLL_SIGN_IDENTITY", "LOBSTER_ROLL_NOTARY_PROFILE", "DEFAULT_PROFILE=lobster-roll-notary",
+                       "security find-identity -v -p codesigning", "Developer ID Application: ",
+                       'xcrun notarytool history --keychain-profile "$1"'):
+            with self.subTest(needle):
+                self.assertIn(needle, text)
+        self.assertEqual(text.count("xcrun notarytool store-credentials"), 1)     # only in the printed steps
+
+    def test_the_three_result_lines(self):
+        text = SIGN.read_text(encoding="utf-8")
+        for result in ('"ad-hoc signed (not for distribution)"', '"developer-id-signed, notarised"',
+                       '"developer-id-signed, NOT notarised ('):
+            with self.subTest(result):
+                self.assertIn(result, text)
+
+    @unittest.skipIf(shutil.which("bash") is None, "no bash")
+    def test_syntax(self):
+        subprocess.run(["bash", "-n", str(SIGN)], check=True)
+
+    @unittest.skipIf(shutil.which("shellcheck") is None, "shellcheck not installed")
+    def test_shellcheck(self):
+        subprocess.run(["shellcheck", str(SIGN), str(BUILD)], check=True)
+
+
+@unittest.skipUnless(ON_MAC, "codesign is macOS only")
+class SignScriptRunTest(unittest.TestCase):
+    """The script on a small made-up app: never touches a real keychain credential (a made-up identity and
+    profile name, or LOBSTER_ROLL_SIGN_IDENTITY=-), so it always takes the ad-hoc path."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.app = Path(tmp.name) / "Tiny.app"
+        contents = self.app / "Contents"
+        (contents / "MacOS").mkdir(parents=True)
+        (contents / "Frameworks" / "pkg").mkdir(parents=True)
+        with open(contents / "Info.plist", "wb") as f:
+            plistlib.dump({"CFBundleExecutable": "Tiny", "CFBundleIdentifier": "cz.lobsterholder.tiny-test",
+                           "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "0.0.0"}, f)
+        for where in ("MacOS/Tiny", "Frameworks/libtop.dylib", "Frameworks/pkg/_deep.so"):
+            shutil.copy("/usr/bin/true", contents / where)
+        (contents / "Frameworks" / "pkg" / "notes.txt").write_text("not a binary")
+        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(self.app)], check=True, capture_output=True)
+
+    def run_script(self, **env) -> subprocess.CompletedProcess:
+        environment = {k: v for k, v in os.environ.items() if not k.startswith("LOBSTER_ROLL_")}
+        return subprocess.run([str(SIGN), str(self.app)], env={**environment, **env}, capture_output=True,
+                              text=True, timeout=120)
+
+    def test_sign_order_is_deepest_first_without_the_main_executable_or_other_files(self):
+        fw = self.app / "Contents" / "Frameworks" / "Fake.framework" / "Versions" / "A"
+        fw.mkdir(parents=True)
+        shutil.copy("/usr/bin/true", fw / "Fake")
+        out = subprocess.run(["bash", "-c", 'source "$1"; sign_order "$2"', "sign-test", str(SIGN), str(self.app)],
+                             capture_output=True, text=True, check=True).stdout.splitlines()
+        names = [str(Path(line).relative_to(self.app / "Contents")) for line in out]
+        self.assertEqual(names, ["Frameworks/Fake.framework/Versions/A/Fake", "Frameworks/pkg/_deep.so",
+                                 "Frameworks/Fake.framework", "Frameworks/libtop.dylib"])
+
+    def test_ad_hoc_on_purpose(self):
+        run = self.run_script(LOBSTER_ROLL_SIGN_IDENTITY="-")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.splitlines()[-1], "RESULT: ad-hoc signed (not for distribution)")
+
+    def test_missing_credentials_are_named_with_the_setup_steps_and_exit_0(self):
+        run = self.run_script(LOBSTER_ROLL_SIGN_IDENTITY="Developer ID Application: Nobody (0000000000)",
+                              LOBSTER_ROLL_NOTARY_PROFILE="lobster-roll-test-no-such-profile")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('the identity "Developer ID Application: Nobody (0000000000)"', run.stdout)
+        self.assertIn('no notarytool keychain profile "lobster-roll-test-no-such-profile"', run.stdout)
+        self.assertIn("xcrun notarytool store-credentials lobster-roll-test-no-such-profile", run.stdout)
+        self.assertIn("Developer ID Application", run.stdout)
+        self.assertEqual(run.stdout.splitlines()[-1], "RESULT: ad-hoc signed (not for distribution)")
+
+    def test_a_broken_signature_fails_with_the_result_line_last(self):
+        with open(self.app / "Contents" / "Frameworks" / "libtop.dylib", "ab") as f:
+            f.write(b"changed after signing")
+        run = self.run_script(LOBSTER_ROLL_SIGN_IDENTITY="-")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("codesign --verify --deep --strict FAILED", run.stderr)
+        self.assertEqual(run.stdout.splitlines()[-1], "RESULT: ad-hoc signed (not for distribution)")
+
+    def test_no_app_is_an_error(self):
+        shutil.rmtree(self.app)
+        run = self.run_script(LOBSTER_ROLL_SIGN_IDENTITY="-")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("build it first", run.stderr)
 
 
 if __name__ == "__main__":

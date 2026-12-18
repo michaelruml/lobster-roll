@@ -177,3 +177,20 @@ two checks of the built app ran on the Mac (macOS 26.1, Apple Silicon, `.venv`, 
 | `ruff check .` / `pyright` / `tools/check_hooks.py` | clean / 0 errors / all 7 hooks in place |
 | `shellcheck packaging/build_lobster_roll.sh` | clean |
 | unittest (`QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests`) | 1009 tests OK (5 skipped, 1 expected failure), 17 min 3 s; includes the new `lr_tests.test_launch_options` (15) and `lr_tests.test_packaging` (7) |
+
+## 2026-12-18, phase 10 signing (on top of `b5e088dc`)
+
+`packaging/sign_and_notarize.sh` and `packaging/entitlements.plist`, run on the Mac (macOS 26.1, Apple
+Silicon, `.venv`). Not a CI job: it needs the built app and, for its Developer ID path, the keychain.
+
+| Check | Result |
+|---|---|
+| `bash -n packaging/sign_and_notarize.sh` | OK |
+| `shellcheck packaging/*.sh` | clean (shellcheck installed, `/opt/homebrew/bin/shellcheck`) |
+| `./packaging/build_lobster_roll.sh` | built `dist/Lobster Roll.app` (182 MB) and its zip, ad hoc |
+| `./packaging/sign_and_notarize.sh` | **`RESULT: ad-hoc signed (not for distribution)`**, exit 0. **Ad-hoc path**, because both credentials are missing: `security find-identity -v -p codesigning` lists only `Apple Development: Michael Ruml (AX2G9QKL54)` (no `Developer ID Application` identity), and `xcrun notarytool history --keychain-profile lobster-roll-notary` answers "No Keychain password item found for profile". The script named both and printed the one-time setup. Notarisation was therefore not attempted (not a failure) |
+| `codesign --verify --deep --strict "dist/Lobster Roll.app"` | passes (valid on disk, satisfies its Designated Requirement) |
+| `packaging/check_simulator.py` / `check_bundle.py` on the signed app | OK (badge shown, hello from the in-process simulator) / OK (21 camlibs, negpy_capture 0.71.1) |
+| Developer ID signing, rehearsed | on a copy of the app, the script's own `sign_app` with the `Apple Development` identity (the same team signs every file, so library validation applies as for a Developer ID): 189 Mach-O files and frameworks deepest first, then the app, hardened runtime (`flags=0x10000(runtime)`), secure timestamp, empty entitlements, about 40 s; `codesign --verify --deep --strict` passed, `check_bundle.py` OK (21 camlibs), `check_simulator.py` OK. No entitlement needed so far (`docs/RELEASING.md`, *Entitlements*). The copy was deleted |
+| `ruff check .` / `pyright` / `tools/check_hooks.py` | clean / 0 errors / all 7 hooks in place |
+| unittest (`QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests`) | 1020 tests OK (5 skipped, 1 expected failure), 17 min 6 s; includes `lr_tests.test_packaging` (18: `SignScriptTest` 6, `SignScriptRunTest` 5 on a made-up app with `LOBSTER_ROLL_SIGN_IDENTITY=-` or a made-up identity and profile) |

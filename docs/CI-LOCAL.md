@@ -136,3 +136,27 @@ The nightly schedule is gone (Michael, 2026-12-17). macOS tests run on the Mac a
 runner's `unittest`, `ruff check .` and `pyright`), and on GitHub only when started by hand: Actions tab →
 Lobster Roll → Run workflow (runs Linux and macOS, 30-minute limit on macOS). Every push still runs
 `test (ubuntu-latest)`, `firmware`, `firmware-qemu` and `negpy`. Wokwi's nightly 02:17 UTC run is unchanged.
+
+## 2026-12-18, commit `9962fcab` (phase 09A gate: simulator and end-to-end tests)
+
+Workflow: `lobster-roll.yml`, run 50197618854: `firmware`, `firmware-qemu`, `negpy`, `test (ubuntu-latest)`
+(23 min 28 s) and the new `e2e` (28 min 27 s) all passed on GitHub. `test (macos-latest)` runs on GitHub only
+by hand, so the phase gate ran on the Mac (macOS 26.1, Apple Silicon, `.venv`, Python 3.13.15).
+
+| Check | Result |
+|---|---|
+| `ruff check .` | clean |
+| `pyright` | 0 errors, 0 warnings |
+| `tools/check_hooks.py` | all 7 Lobster Roll hooks in place |
+| `tools/check_protocol_film_level.py` | protocol is film-level, 25 files checked |
+| unittest (`QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests`) | 939 tests OK (5 skipped, 1 expected failure, all upstream), 16 min 58 s. The log also shows the usual teardown tracebacks from DumbConvert's background jobs finishing after their window was closed (`'MainWindow' object has no attribute 'signals'`, `Signal source has been deleted`) and the "broken file" test images; none fails a test |
+| `tools/run_e2e.sh` | 22 passed (11 tests × `inprocess` and `simserver`) in 25 min 16 s, pytest 9.2.0, pytest-qt 4.5.0, PySide6 6.12.1 |
+| launchers | `git ls-files -s`: `run-lobster-roll-sim.command` and `run-robolobster-sim.command` both `100755` |
+| `--check-connection` | `python -m lobster_roll.sim --tcp 5599` (control port 5600) in the background; `python -m lobster_roll --device socket://localhost:5599 --check-connection` printed "Robolobster 0.1.0 (hw SIM, serial 51D000000001, protocol 1.0, not calibrated) at socket://localhost:5599, simulated" and exited 0; simulator stopped, port free |
+| `e2e` job | PyYAML: `jobs.e2e` on `ubuntu-latest`, 75 min limit, same install as `test`, runs `PYTHON=python tools/run_e2e.sh`; workflow on push to `main`, pull request and by hand |
+| `tests/lr_tests/test_film_constants.py` | 13 tests OK (120 width 61.5 mm, uncut lengths, reviewed values unchanged) |
+| grep | scenario 4: `test_a_strip_and_leader_under_215_mm_is_refused_before_the_film_moves` asserts the app's refusal; scenario 6: `SLIP_RATE = 0.02` sent as `slip:rate=…` and read back; `docs/SIMULATOR.md`: the review table (12 × "Reviewed by LH-AIO, 2026-12-17"), the three labels and the cut-tongue note |
+| scratch | no `dumbconvert-tests-*`, `pytest-of-*` or `lobster-roll-e2e*` folder in `$TMPDIR` newer than the start of the gate |
+
+Older scratch still in `$TMPDIR`, left alone because it predates the gate: three `dumbconvert-tests-*`
+folders from 2026-12-17 19:58–20:57 (about 410 MB each) and `pytest-of-michaelruml` from 2026-12-16 (3.7 GB).

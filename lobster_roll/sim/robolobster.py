@@ -578,6 +578,8 @@ class SimRobolobster:
         in-process loopback) the device stops at once as on a DTR drop; with `dtr` False (TCP) it only
         loses the link and the keep-alive stops a running motion (SPEC §9).
         """
+        if isinstance(self.clock, VirtualClock) and isinstance(transport, LoopbackTransport):
+            self.clock.add_busy_check(transport.link_pending)  # autojump never skips past an unread line
         with self._lock:
             self._sink = transport.write_line
             self._link = transport

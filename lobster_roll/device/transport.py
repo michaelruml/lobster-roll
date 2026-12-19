@@ -258,6 +258,14 @@ class LoopbackTransport:
             raise TransportError(f"{self.name} is not open")
         self._peer._inbox.put(bytes(data))
 
+    def pending(self) -> bool:
+        """Whether bytes sent to this end wait unread (a `VirtualClock` busy check)."""
+        return not self._inbox.empty()
+
+    def link_pending(self) -> bool:
+        """Whether bytes wait unread at either end of the link."""
+        return self.pending() or (self._peer is not None and self._peer.pending())
+
     def read_line(self, timeout: float | None) -> bytes | None:
         deadline = _deadline(timeout)
         while True:

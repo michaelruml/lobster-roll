@@ -265,7 +265,7 @@ Uneven frame spacing, for testing how Lobster Roll learns and follows it:
 |---|---|---|
 | `latency_s` | each frame shows the film as it was this long ago (at most 2 s) | 0.1 s (est.) |
 | `noise` | Gaussian noise on every frame, its standard deviation a share of full scale (at most 0.5) | 0.01 (est.) |
-| `blur_px` | a Gaussian blur of this radius in live-view pixels (at most 10) | 0.7 px (est.) |
+| `blur_px` | a Gaussian blur of this radius in live-view pixels (at most 10); the lens's, so with it each pixel is also sampled over its area along the film (3 samples), and sharp edges do not alias | 0.7 px (est.) |
 | `crop` | a tighter 3:2 view across the film: `perforations` leaves out the perforations and both film edges (35 mm: 26 mm across), `edges` leaves out only both film edges (1 mm in from each) | (no default) |
 | `seed` | picks the noise | |
 

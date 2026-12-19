@@ -5,12 +5,15 @@ The simulated Robolobster runs on a VirtualClock (no threads) except where the c
 over TCP. Every effect is off unless asked for, so the simulator's earlier behaviour is unchanged.
 """
 
+import io
 import unittest
 
 import numpy as np
+from PIL import Image
 
 from lobster_roll.advance.strip import frame_centre_mm, frame_spacing_mm, frames_length_mm, frames_on_strip
 from lobster_roll.calibration.check import frame_offset_mm
+from lobster_roll.calibration.shift import shift_px
 from lobster_roll.camera import simulated
 from lobster_roll.camera.simulated import (
     FORMATS,
@@ -123,6 +126,24 @@ class NoiseAndBlurTest(unittest.TestCase):
         soft = grey(self.camera(blur_px=1.5).live_view_frame())
         self.assertLess(np.abs(np.diff(soft, axis=1)).max(), 0.7 * np.abs(np.diff(sharp, axis=1)).max())
         self.assertLess(abs(soft.mean() - sharp.mean()), 1.0)
+
+    def test_blur_is_the_lens_so_each_pixel_is_sampled_over_its_area(self):
+        """With blur on, the view is sampled over each pixel's area along the film: a move of a fraction of
+        a pixel reads as one (no aliasing of sharp edges), as `calibration/auto.py` needs."""
+        def frame(cam: SimulatedCamera) -> np.ndarray:
+            return np.asarray(Image.open(io.BytesIO(cam.live_view_frame())).convert("L"))
+
+        cam = self.camera(blur_px=simulated.BLUR_PX)
+        ppm, errors = cam.px_per_mm(), []
+        for start in (0.0, 1.37, 4.2):
+            for d_px in (66.3, 100.5, 150.7, 224.4):
+                self.rig.centre(2, start)
+                before = frame(cam)
+                self.rig.centre(2, start + d_px / ppm)
+                s = shift_px(before, frame(cam))
+                assert s is not None
+                errors.append(s.px - d_px)
+        self.assertLess(max(abs(e) for e in errors), 0.1)  # point-sampled: up to about 0.2 px
 
     def test_realistic_takes_the_estimates(self):
         e = LiveViewEffects.realistic()

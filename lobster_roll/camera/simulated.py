@@ -53,7 +53,10 @@ by default, and then live view is exactly as above:
   samples the film position every time it renders, so it shows the newest sample at least that old.
 * `noise`: Gaussian noise on every live-view frame, its standard deviation as a share of full scale
   (est. 0.01, `NOISE`).
-* `blur_px`: a Gaussian blur of that radius in pixels (est. 0.7, `BLUR_PX`).
+* `blur_px`: a Gaussian blur of that radius in pixels (est. 0.7, `BLUR_PX`). It stands for the lens, so
+  with it the picture is also sampled over each pixel's area along the film (`AREA_SAMPLES` samples per
+  pixel), as a sensor does, instead of at the pixel's centre: sharp edges do not alias, and a move of a
+  fraction of a pixel shows as one.
 * `crop`: a tighter view across the film, at 3:2: `"perforations"` leaves out the perforations and
   both film edges (the image area and 1 mm of base on each side), `"edges"` leaves out only both film
   edges (1 mm in from each).
@@ -264,6 +267,7 @@ BLUR_PX = 0.7  # est.: blur radius in live-view pixels
 _EFFECT_LIMITS = {"latency_s": 2.0, "noise": 0.5, "blur_px": 10.0}
 _EFFECT_DEFAULTS = {"latency_s": LATENCY_S, "noise": NOISE, "blur_px": BLUR_PX}
 _HISTORY = 256  # film-position samples kept for the latency
+AREA_SAMPLES = 3  # samples per pixel along the film when the view is blurred (each pixel's area)
 
 
 @dataclass(frozen=True)
@@ -625,13 +629,19 @@ class SimulatedCamera:
             seen.popleft()
         return seen[0][1]
 
-    def _transmittance(self, size: tuple[int, int], latency_s: float = 0.0) -> tuple[np.ndarray, float | None]:
-        """What the sensor sees at `size` (h, w), and the film offset it was rendered at."""
+    def _transmittance(self, size: tuple[int, int], latency_s: float = 0.0,
+                       oversample: int = 1) -> tuple[np.ndarray, float | None]:
+        """What the sensor sees at `size` (h, w), and the film offset it was rendered at. `oversample`
+        renders that many samples per pixel along the film and averages them (each pixel's area)."""
         if self.test_pattern is not None:
             return test_pattern(size, self.test_pattern), None
         with self._lock:
             strip, offset, view = self.strip, self._seen_offset(latency_s), self.view_mm
-        return render(strip, offset, view, size), offset
+        if oversample <= 1:
+            return render(strip, offset, view, size), offset
+        h, w = size
+        t = render(strip, offset, view, (h, w * oversample))
+        return t.reshape(h, w, oversample, t.shape[2]).mean(axis=2), offset
 
     def px_per_mm(self, width: int | None = None) -> float:
         """Pixels per mm along the film in a live-view frame (or in an image `width` px wide)."""
@@ -658,7 +668,10 @@ class SimulatedCamera:
         with self._lock:
             values = dict(self._values)
         effects = self.effects
-        t, _ = self._transmittance(self._live_size(), effects.latency_s)
+        # Blur is the lens's: it comes before the sensor, so a blurred view is also sampled over each
+        # pixel's area along the film, not at its centre (sharp edges would otherwise alias).
+        oversample = AREA_SAMPLES if effects.blur_px > 0 else 1
+        t, _ = self._transmittance(self._live_size(), effects.latency_s, oversample)
         display = np.clip(t * 0.95 * _wb_gains(values), 0.0, 1.0) ** (1 / 2.2)
         img = Image.fromarray((display * 255 + 0.5).astype(np.uint8))
         if effects.blur_px > 0:

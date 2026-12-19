@@ -8,7 +8,9 @@ empty gate stays empty. A 2 % slip moves the picture as much as a frame, so the 
 shows only in the frame spacing the camera recorded. There is no "empty gate" verdict yet
 (`strategy.Verdict.NO_FILM` comes with frame detection).
 
-Every scan here is one 6-frame 35 mm strip (`strategy.PRESETS`, the default format).
+Every scan here is one 6-frame 35 mm strip (`strategy.PRESETS`, the default format), at the standard
+distance saved for the camera (`App.use_saved_spacing`): frame 1 is centred and the rest are not taught,
+so a fault on frame 2 or 3 meets the scan, not a frame waiting to be centred.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ JAM_FAULT = f"{JAM_TEXT} Check the film, then click Resume."
 
 
 def start(app: App):
+    app.use_saved_spacing("35 mm", PITCH)
     job = app.start_roll("Roll_E2E", FRAMES, FRAMES)
     states: list[str] = []
     job.state_changed.connect(states.append)

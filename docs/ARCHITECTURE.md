@@ -152,6 +152,9 @@ stateDiagram-v2
   ARM --> LOAD: checks passed, test still is RAW, exposure locked, zeroed
   ARM --> [*]: refused (no device, unverified, strip too short, not RAW)
   LOAD --> SETTLE: strip fed in, first frame brought to the gate
+  LOAD --> TEACH: the first frames teach the spacing
+  ADVANCE --> TEACH: a frame still to teach
+  TEACH --> SETTLE: centred, Return, position read
   SETTLE --> CAPTURE: 0.5-1 s, exposure read back
   CAPTURE --> SAVED: the RAW is on disk
   SAVED --> ADVANCE
@@ -182,6 +185,22 @@ stateDiagram-v2
   plus the leader, plus half a frame. A roll is one long strip, or cut strips of the frames per
   strip set in Settings. After a strip's last frame `eject_move_mm()` moves it out past the second
   section and the job asks for the next one.
+- **Teaching the frame spacing.** The first frames of the roll (`teach_frames`, 3 by default, 2-5 in
+  Settings › Frame advance, no more than the first strip holds) stop in TEACH: "Centre frame 1 on the
+  lines with ← →, then press Return." The user centres the frame with Manual mode's jogs; on Return
+  the job reads the device's position (`status`) and scans the frame as any other. The spacing is
+  the travel commanded between consecutive centred frames, averaged (frame 1 to N ÷ (N − 1)), with
+  each advance's step rounding (`moved_mm` against what was asked) added back. It is in the device's
+  own mm, so an error in its steps per mm cancels out. Each frame to teach stops `TEACH_SHORT` (5 % of
+  its move, est.) short, so it is always centred coming forward: a reverse move ends up to a gear play
+  off, because the forward finish takes up the play only on the downstream roller, and that would
+  go into the spacing. A frame confirmed untouched is taken to stand where it was expected. The
+  result is `pitch_override_mm` in `.roll.json` (resume keeps it) and moves every later frame
+  ("Frame spacing learned: 77.3 mm."); one further than `TEACH_MAX_CHANGE` (a fifth, est.) from the
+  distance set is not used. "Remember for this camera and format" keeps it under
+  `advance/presets/<format>/taught/<camera model>` (`strategy.taught_pitch_mm`); the next roll's frame 1
+  offers it (Use Saved Spacing, or Teach Again). A fault drops the position the next spacing is measured
+  from; the frame confirmed after it starts afresh.
 - **Order.** The film moves only after `captured` reports the RAW on disk. Each move is split into
   pieces the device accepts (`max_move_mm`). The device rounds each move to whole steps and reports
   the move it made (`moved_mm`); the job adds what a move fell short by to the next one, so frames do
@@ -197,7 +216,8 @@ stateDiagram-v2
   at the top level, apart from `superseded/` (earlier takes of retaken frames), `liveview/` (the test
   still) and `.roll.json`. The Output folder is `capture/roll_dir` (default
   `~/Pictures/Lobster Roll`).
-- **State.** `.roll.json` (the spec, the files saved, the frame in the gate, the locked exposure) is
+- **State.** `.roll.json` (the spec, the files saved, the frame in the gate, the locked exposure, the
+  spacing taught and how far teaching got) is
   written atomically, as a temp file renamed over the old one, at every step. During a move the
   frame in the gate is saved as 0 (unknown). `capture/roll_active` names the roll not finished yet.
 - **Faults and resume.** A lost link, a move that ended early, a camera error, a changed exposure,
@@ -211,7 +231,9 @@ stateDiagram-v2
   `SimulatedCamera`, which share one `FilmTruth`, on a `VirtualClock`. It covers one strip across the
   hand-over, six cut strips and one 36-frame strip, a 6×7 strip with a leader, the strip-length rules,
   a jam, a disconnect, an app restart, a retake, a non-RAW test still, and the hand-off to the real
-  window. Each frame's position comes from the film truth, not from the job.
+  window. Each frame's position comes from the film truth, not from the job. Those scan at the
+  distance set; `tests/lr_tests/test_teach.py` teaches it, with `SimulatedPerson` (`centring.py`)
+  centring each frame on the film truth with the jog moves.
 - **End.** The job stops at the frame count the user set (default 36), or on Stop. With no film
   sensor it cannot find the end of the film; the frame-detection stub says so when it is chosen.
 - **The panel.** `lobster_roll/capture/roll_scan.py` (`RollScan`) runs the Capture page's Roll scan

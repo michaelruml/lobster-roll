@@ -3,8 +3,9 @@
     lay = section("Frame advance")
     self.frame_advance = settings_panel.build(lay, row, self)
 
-How far the film moves between frames, for which film format, how long a strip is and the leader
-spliced to the front of a short one. Every change is saved at once through `lobster_roll.prefs.settings()`
+How far the film moves between frames, for which film format, how long a strip is, the leader
+spliced to the front of a short one, and how many frames a Roll scan has the user centre to learn
+the frame spacing ("Frames to teach", 2-5). Every change is saved at once through `lobster_roll.prefs.settings()`
 (see `strategy.py`): the distance and the frames per strip belong to the format shown, so choosing
 another format shows its own values. A change between 35 mm and 120 film asks the user to check the
 O-rings, the Insert and the adapters (`FILM_PARTS_CHECK`).
@@ -20,10 +21,12 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QWidget
 from lobster_roll.advance import strategy as s
 from lobster_roll.advance.strip import leader_needed_mm, strip_length_mm
 
-__all__ = ["DETECT_NOTE", "LEADER_ABOUT", "FrameAdvancePanel", "NumberField", "build", "show_film_parts_check"]
+__all__ = ["DETECT_NOTE", "LEADER_ABOUT", "TEACH_ABOUT", "FrameAdvancePanel", "NumberField", "build",
+           "show_film_parts_check"]
 
 DETECT_NOTE = f"{s.DETECTION_PENDING} Until then the film moves by the fixed increment."
 LEADER_ABOUT = "Clear leader for the front of short strips."
+TEACH_ABOUT = "Centred at the start to learn the spacing."
 TABS = (s.FIXED, s.DETECT)          # SlideTabs index -> the saved strategy
 
 
@@ -145,6 +148,14 @@ class FrameAdvancePanel(QObject):
         row(lay, "Leader", LEADER_ABOUT, self.leader,
             tip=f"Clear leader spliced to the front of short strips. The kit comes with a "
                 f"{s.DEFAULT_LEADER_MM:g} mm one. A strip needs it when it is too short to cross between the rollers")
+
+        self.teach = NumberField(s.teach_frames(), s.TEACH_FRAMES_MIN, s.TEACH_FRAMES_MAX,
+                                 tip=f"Frames to centre at the start of a roll, {s.TEACH_FRAMES_MIN}–{s.TEACH_FRAMES_MAX}")
+        self.teach.setObjectName("teachFrames")
+        self.teach.changed.connect(lambda n: s.set_teach_frames(int(n)))
+        row(lay, "Frames to teach", TEACH_ABOUT, self.teach,
+            tip="A Roll scan asks you to centre this many frames first, and learns the distance between "
+                "frames from them. Each is scanned as usual. More frames, a more exact distance")
         self._refresh()
 
     # --- Changes --------------------------------------------------------------------------------
@@ -169,6 +180,7 @@ class FrameAdvancePanel(QObject):
         self.distance.set_value(s.preset_pitch_mm(self.format))
         self.frames.set_value(s.preset_frames_per_strip(self.format))
         self.leader.set_value(s.leader_mm())
+        self.teach.set_value(s.teach_frames())
         self._refresh()
 
     def _distance_set(self, mm: float):

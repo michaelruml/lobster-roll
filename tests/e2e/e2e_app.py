@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton 
 import dumbconvert.app as dc  # noqa: E402
 from lobster_roll.advance import strategy as s  # noqa: E402
 from lobster_roll.advance.settings_panel import NumberField  # noqa: E402
+from lobster_roll.advance.strip import frame_centre_mm  # noqa: E402
 from lobster_roll.camera import simulated  # noqa: E402
 from lobster_roll.capture import roll_job as rj  # noqa: E402
 from lobster_roll.capture.roll_job import Prompt, PromptKind, RollJob, State  # noqa: E402
@@ -224,6 +225,23 @@ class App:
             self.wait_still()
         raise AssertionError(f"could not jog the film to {offset_mm:g} mm (at {self.rig.offset_mm():g} mm)")
 
+    def frame_centre_mm(self, k: int) -> float:
+        """Where frame `k` of the film in the simulator is centred, from its leading edge (`FilmTruth`)."""
+        film = self.rig.film()
+        return film["leader_mm"] + frame_centre_mm(k, film["pitch_mm"], tuple(film["frame_pitches"]),
+                                                    film["pitch_drift_mm_per_frame"])
+
+    def centre_frame(self, k: int) -> None:
+        """Centre frame `k` with the Manual panel's arrows, as the frames that teach the spacing are."""
+        self.jog_to(self.frame_centre_mm(k))
+
+    def use_saved_spacing(self, format: str, pitch_mm: float) -> None:
+        """As if an earlier roll had taught `pitch_mm` for the camera open and `format` and remembered it:
+        the next roll's frame 1 offers it, and Continue scans the roll at it without teaching."""
+        info = self.manual.camera_info
+        assert info is not None, "no camera open"
+        s.set_taught_pitch_mm(info.model, format, pitch_mm)
+
     def start_roll(self, name: str, frames: int, per_strip: int) -> RollJob:
         """Fill in the Roll scan panel and click Start Roll Scan."""
         edit = self.page.roll_name_edit
@@ -238,8 +256,9 @@ class App:
     def answer(self, *until: State, handle: Callable[[Prompt], None] | None = None,
                stop: Callable[[], bool] | None = None, timeout_s: float = MOVE_TIMEOUT_S) -> list[Prompt]:
         """Answer the roll's questions with Continue until it reaches one of `until` (or `stop()` is
-        true); `handle(prompt)` runs first (load the strip, type the leader, centre the frame). Returns
-        the prompts seen. `timeout_s` is per step: the longest a frame, a load or a question may take."""
+        true); `handle(prompt)` runs first (load the strip, type the leader, centre the frame). A frame
+        that teaches the spacing (`PromptKind.TEACH`) is centred with the arrows first, as a person does.
+        Returns the prompts seen. `timeout_s` is per step: the longest a frame, a load or a question may take."""
         seen: list[Prompt] = []
 
         def ended() -> bool:
@@ -256,6 +275,9 @@ class App:
             seen.append(prompt)
             if handle is not None:
                 handle(prompt)
+            if prompt.kind == PromptKind.TEACH:
+                self.centre_frame(prompt.frame)
+                self.wait(self.prompt_ready, "Continue after the jogs", 10)
             self.click(self.page.continue_btn)
             self.wait(lambda asked=prompt: self.page.roll_prompt is not asked, "the question to go", 10)
 

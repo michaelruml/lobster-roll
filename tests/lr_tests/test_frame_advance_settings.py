@@ -63,12 +63,13 @@ class FrameAdvanceSettingsTest(unittest.TestCase):
     def test_rows_and_defaults(self):
         page = self.win.settings_page
         names = {w.text() for w in page.findChildren(QLabel)}
-        for name in ("Advance by", "Film format", "Distance", "Frames per strip", "Leader"):
+        for name in ("Advance by", "Film format", "Distance", "Frames per strip", "Leader", "Frames to teach"):
             self.assertIn(name, names)
         abouts = {w.text() for w in page.findChildren(QLabel) if w.property("settingAbout")}
         self.assertIn("How far the film moves between frames.", abouts)
         self.assertIn("Typical for each format; check your camera.", abouts)
         self.assertIn("Clear leader for the front of short strips.", abouts)
+        self.assertIn(settings_panel.TEACH_ABOUT, abouts)
         p = self.panel
         self.assertEqual(p.tabs.labels, ["Fixed", "Detect"])
         self.assertEqual(p.tabs.current, 0)
@@ -80,6 +81,7 @@ class FrameAdvanceSettingsTest(unittest.TestCase):
         self.assertEqual(p.frames.value(), 6)
         self.assertEqual(p.leader.value(), 70.0)
         self.assertEqual(p.leader.text(), "70 mm")
+        self.assertEqual((p.teach.value(), p.teach.lo, p.teach.hi), (3, 2, 5))
         self.assertIsInstance(strategy.current_strategy(), FixedIncrement)
 
     def test_detect_shows_the_note_and_falls_back_to_the_fixed_increment(self):
@@ -109,6 +111,8 @@ class FrameAdvanceSettingsTest(unittest.TestCase):
         p.distance.set_value(78.5, emit=True)
         p.frames.set_value(3, emit=True)
         p.leader.set_value(80, emit=True)
+        p.teach.set_value(5, emit=True)
+        p.teach.set_value(9, emit=True)                  # kept within 2-5
 
         store = prefs.settings()
         self.assertEqual(store.value("advance/strategy"), "detect")
@@ -116,6 +120,8 @@ class FrameAdvanceSettingsTest(unittest.TestCase):
         self.assertEqual(float(store.value("advance/presets/120-67/pitch_mm")), 78.5)
         self.assertEqual(int(store.value("advance/presets/120-67/frames_per_strip")), 3)
         self.assertEqual(float(store.value("advance/leader_mm")), 80.0)
+        self.assertEqual(int(store.value("advance/teach_frames")), 5)
+        self.assertEqual(strategy.teach_frames(), 5)
         self.assertEqual(manual.advance_pitch_mm(), 78.5, "Advance One Frame follows the chosen format")
 
         close(self.win)
@@ -125,6 +131,7 @@ class FrameAdvanceSettingsTest(unittest.TestCase):
         self.assertEqual(again.distance.value(), 78.5)
         self.assertEqual(again.frames.value(), 3)
         self.assertEqual(again.leader.value(), 80.0)
+        self.assertEqual(again.teach.value(), 5)
 
     def test_typing_a_distance_in_the_number_edit(self):
         p = self.panel

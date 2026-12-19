@@ -6,7 +6,8 @@
 
 Left, the live view; right, four panels built like DumbConvert's own: Robolobster (the link and its
 state, the Simulated Robolobster badge with a simulator, Set Up Robolobster…, Check Calibration…, Copy Diagnostics… and, with a simulator only, Simulator…), Camera (the body and its exposure), Roll scan (name, frames, strips; Start, Pause, Stop, Retake;
-the job's questions with a Continue button; its own `RollProgress` under the panel) and Manual (move the
+the job's questions with a Continue button, and while teaching the frame spacing Teach Again and
+"Remember for this camera and format"; its own `RollProgress` under the panel) and Manual (move the
 film, advance one frame, capture one, then open it in Convert).
 
 The page only shows state and asks for things: every button emits a film-level signal (`jog(mm)`,
@@ -36,6 +37,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QLineF, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -81,7 +83,7 @@ FINE_JOGS = (
 )
 RECENTRE_KEY = "C"                       # during a scan: stop after this frame and centre it again
 #: The job's questions answered by centring the frame on the lines: Return confirms them, as Continue does.
-CENTRING_PROMPTS = (PromptKind.POSITION,)
+CENTRING_PROMPTS = (PromptKind.POSITION, PromptKind.TEACH)
 #: The scan's states in which C asks to re-centre: running, past the questions asked before the film moves.
 RECENTRE_STATES = (State.LOAD, State.SETTLE, State.CAPTURE, State.SAVED, State.ADVANCE)
 
@@ -112,6 +114,7 @@ LINK_BADGES = {
              f"{DEVICE_NAME} firmware in QEMU"),
 }
 ROLL_FRAMES_MAX = 999
+CONTINUE_TIP = "Carry on with the scan"
 
 # Roll scan states, as the page groups them
 ROLL_IDLE = (State.IDLE, State.DONE, State.STOPPED)        # no job, or it ended: Start is offered
@@ -411,6 +414,7 @@ class CapturePage(QWidget):
     roll_retake = Signal()                # Retake Frame: the frame in the gate, before the film moves on
     roll_continue = Signal(object)        # Continue on the job's question: the leader used (mm), or None
     roll_cancel = Signal()                # Cancel on a question asked before the film moved
+    roll_teach_again = Signal()           # Teach Again: frame 1 offers a remembered spacing, teach it anyway
     roll_recentre = Signal()              # C during a scan: stop after this frame and centre it again
     roll_convert = Signal()               # Convert the N frames scanned, after Stop
     roll_frames_set = Signal(int)         # the roll's frame count was changed
@@ -651,14 +655,26 @@ class CapturePage(QWidget):
         lr.setContentsMargins(0, 0, 0, 0)
         self._row(lr, "Leader used", "", self.leader_used, "Length of the leader you spliced on, in mm")
         box.addWidget(self.leader_row)
+        self.remember_spacing = QCheckBox("Remember for this camera and format")
+        self.remember_spacing.setObjectName("rememberSpacing")
+        self.remember_spacing.setChecked(True)
+        self.remember_spacing.setFocusPolicy(Qt.FocusPolicy.NoFocus)     # Space and the arrows stay the film's
+        self.remember_spacing.setToolTip("Offer the spacing learned on this roll the next time, for this "
+                                         "camera and film format")
+        self.remember_spacing.setVisible(False)
+        box.addWidget(self.remember_spacing)
         row = QHBoxLayout()
         row.setSpacing(6)
         self.continue_btn = dc.button("Continue", self._continue)
         self.continue_btn.setObjectName("rollContinue")
-        self.continue_btn.setToolTip("Carry on with the scan")
+        self.continue_btn.setToolTip(CONTINUE_TIP)
         self.cancel_btn = self._button("Cancel", self.roll_cancel, "rollCancel", "Do not scan this roll")
+        self.teach_again_btn = self._button("Teach Again", self.roll_teach_again, "teachAgain",
+                                            "Learn the frame spacing anew from the frames you centre")
         row.addWidget(self.continue_btn, 1)
         row.addWidget(self.cancel_btn, 1)
+        self.teach_again_btn.setVisible(False)          # a TEACH prompt that offers a saved spacing shows it
+        row.addWidget(self.teach_again_btn, 1)
         box.addLayout(row)
         self.prompt_box.setVisible(False)
         lay.addWidget(self.prompt_box)
@@ -958,6 +974,14 @@ class CapturePage(QWidget):
             if leader:
                 self.leader_used.set_value(prompt.leader_mm)
             self.cancel_btn.setVisible(prompt.kind in ARM_PROMPTS)
+            teach = prompt.kind == PromptKind.TEACH
+            offer = teach and prompt.saved_pitch_mm is not None
+            self.continue_btn.setText(f"Use Saved Spacing ({prompt.saved_pitch_mm:.1f} mm)" if offer else "Continue")
+            self.continue_btn.setToolTip("Scan the roll at the spacing saved for this camera and format (Return)"
+                                         if offer else "The frame is centred: scan it (Return)" if teach
+                                         else CONTINUE_TIP)
+            self.teach_again_btn.setVisible(offer)
+            self.remember_spacing.setVisible(teach and prompt.remember)
         self._update_buttons()
 
     def show_roll_warning(self, text: str | None):
@@ -1030,5 +1054,6 @@ class CapturePage(QWidget):
         self.stop_roll_btn.setEnabled(not idle)
         self.retake_btn.setEnabled(state in (State.SETTLE, State.CAPTURE, State.SAVED, State.PAUSE))
         self.continue_btn.setEnabled(self.roll_prompt is not None and not self.moving)
+        self.teach_again_btn.setEnabled(self.continue_btn.isEnabled())
         self.viewer.set_centring(self.centring)
         self._sync_keys()

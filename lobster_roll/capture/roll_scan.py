@@ -12,6 +12,10 @@ page's own `RollProgress`, never the window's (DumbConvert drives that one). A j
 "Convert the 14 frames scanned", which hands the folder over the same way. A roll resumed at start
 (`ResumeOffer.resumed`) is taken over here like one started here.
 
+While the job teaches the frame spacing, Continue (or Return) confirms the frame centred, with the page's
+"Remember for this camera and format" box; Teach Again turns down a remembered spacing. The spacing the
+job moves by once taught shows in the summary under the fields.
+
 The roll's frame count is saved under `capture/roll_frames` (default 36); frames per strip is the selected
 film format's own setting, shared with Settings › Frame advance.
 """
@@ -33,6 +37,7 @@ from lobster_roll.capture import handoff
 from lobster_roll.capture.roll_job import (
     DEFAULT_FRAMES,
     ENDED,
+    PromptKind,
     RollJob,
     RollSpec,
     State,
@@ -80,10 +85,12 @@ def _strips_text(spec: RollSpec) -> str:
     return f"{full} strip{'s' if full != 1 else ''} of {spec.frames_per_strip} and one of {strips[-1]}"
 
 
-def advance_summary(spec: RollSpec) -> str:
+def advance_summary(spec: RollSpec, learned_mm: float | None = None) -> str:
     """The frame-advance summary under the panel's fields:
-    "35 mm film, 38 mm a frame. 6 strips of 6, no leader." Detection adds that it is not here yet."""
-    text = f"{spec.preset} film, {spec.pitch_mm:g} mm a frame. {_strips_text(spec)}"
+    "35 mm film, 38 mm a frame. 6 strips of 6, no leader." Detection adds that it is not here yet; a
+    spacing the scan learned (`learned_mm`) replaces the distance: "77.3 mm a frame (learned)"."""
+    pitch = f"{spec.pitch_mm:g} mm a frame" if learned_mm is None else f"{learned_mm:.1f} mm a frame (learned)"
+    text = f"{spec.preset} film, {pitch}. {_strips_text(spec)}"
     needs = any(leader_needed_mm(strip_length_mm(f, spec.pitch_mm)) for f in set(spec.strips()))
     text += f", {spec.leader_mm:g} mm leader." if needs else ", no leader."
     if spec.strategy == s.DETECT:
@@ -115,6 +122,7 @@ class RollScan(QObject):
         page.roll_retake.connect(self.retake)
         page.roll_continue.connect(self.answer)
         page.roll_cancel.connect(self.cancel)
+        page.roll_teach_again.connect(self.teach_again)
         page.roll_convert.connect(self.convert_stopped)
         page.roll_frames_set.connect(self._frames_set)
         page.roll_per_strip_set.connect(self._per_strip_set)
@@ -129,9 +137,11 @@ class RollScan(QObject):
     # --- The fields -------------------------------------------------------------------------------
 
     def spec(self) -> RollSpec:
-        """The roll as the panel and Settings › Frame advance have it now."""
+        """The roll as the panel and Settings › Frame advance have it now, for the camera open."""
         name = clean_roll_name(self.page.roll_name()) or next_roll_name()
-        return RollSpec.from_settings(name, frames=roll_frames())
+        info = getattr(self.manual, "camera_info", None)
+        camera = info.model if info is not None and getattr(self.manual, "camera_open", False) else ""
+        return RollSpec.from_settings(name, frames=roll_frames(), camera=camera)
 
     def refresh(self, name: bool = False) -> None:
         """Show the saved fields and the summary again (the Settings page may have changed them). The
@@ -180,7 +190,8 @@ class RollScan(QObject):
         self._drop_job()
         self.page.offer_convert(0)
         spec = job.spec
-        self.page.show_roll_fields(spec.name, spec.frames, spec.frames_per_strip, advance_summary(spec))
+        self.page.show_roll_fields(spec.name, spec.frames, spec.frames_per_strip,
+                                   advance_summary(spec, job.roll.pitch_override_mm))
         self._attach(job)
         self.page.show_roll(job.state)
         self.page.roll_progress.show_progress(spec.name, job.frames_saved / spec.frames,
@@ -196,6 +207,7 @@ class RollScan(QObject):
         job.progress.connect(self._on_progress)
         job.refused.connect(self._on_refused)
         job.faulted.connect(self.page.show_roll_fault)
+        job.spacing_set.connect(self._on_spacing)
         job.finished.connect(self._on_finished)
         job.stopped.connect(self._on_stopped)
 
@@ -226,8 +238,22 @@ class RollScan(QObject):
         job = self.job
         if job is None:
             return
+        self._remember_choice(job)
         self.page.show_roll_prompt(None)
         job.answer(leader_mm)
+
+    def teach_again(self) -> None:
+        job = self.job
+        if job is None:
+            return
+        self._remember_choice(job)
+        self.page.show_roll_prompt(None)
+        job.teach_again()
+
+    def _remember_choice(self, job: RollJob) -> None:
+        prompt = job.pending_prompt
+        if prompt is not None and prompt.kind == PromptKind.TEACH:
+            job.remember_spacing = prompt.remember and self.page.remember_spacing.isChecked()
 
     def cancel(self) -> None:
         if self.job is not None:
@@ -250,6 +276,12 @@ class RollScan(QObject):
     @staticmethod
     def _progress_text(saved: int, frames: int) -> str:
         return f"{saved} of {frames} frames"
+
+    def _on_spacing(self, pitch_mm: float) -> None:
+        job = self.job
+        if job is not None:
+            spec = job.spec
+            self.page.show_roll_fields(spec.name, spec.frames, spec.frames_per_strip, advance_summary(spec, pitch_mm))
 
     def _on_progress(self, saved: int, frames: int) -> None:
         job = self.job

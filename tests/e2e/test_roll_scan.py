@@ -48,7 +48,8 @@ def scan_uncut_roll(app: App, fmt: str) -> None:
 
     film = loaded[0]
     assert (film["uncut"], film["length_mm"], film["leader_mm"]) == (True, length, UNCUT_LEADER_MM)
-    assert [pr.kind for pr in prompts] == [PromptKind.FILM_PARTS, PromptKind.LOAD], "no leader is asked for"
+    teach = [PromptKind.TEACH] * min(3, frames)                       # the first frames teach the spacing
+    assert [pr.kind for pr in prompts] == [PromptKind.FILM_PARTS, PromptKind.LOAD, *teach], "no leader is asked for"
     assert prompts[1].detail == f"Strip 1 of 1: {frames} frames."
     assert prompts[1].leader_mm == 0.0
     assert job.spec.leader_for(frames) == 0.0
@@ -67,7 +68,11 @@ def scan_uncut_roll(app: App, fmt: str) -> None:
     first = shots[0].film_offset_mm
     assert first is not None
     assert abs(first - pitch / 2) <= load_move_mm(0.0, pitch) * ROLLER_ERROR, "frame 1 right at the front"
-    assert_spacing(shots, pitch)
+    # The spacing is taught on the first roller. The last frame is carried by the second roller alone,
+    # whose hidden error differs from the first's (the trim, up to twice the rollers' error uncalibrated),
+    # until the hand-over correction of Re-centre (LOBSTER-ROLL-09B, task 7).
+    assert_spacing(shots[:-1], pitch)
+    assert_spacing(shots[-2:], pitch, 2 * ROLLER_ERROR)
     # the load, the frame-to-frame advances and the move out: each ended with the device's done
     app.wait(lambda: len(app.done_events()) >= frames + 1, "the device's done for every move", 10)
     assert not [e for e in app.events if isinstance(e, p.StoppedEvent)], "no move was cut short"
@@ -94,7 +99,7 @@ def test_a_short_strip_with_the_70_mm_leader(app: App):
                                                         leader_mm=DEFAULT_LEADER_MM), timeout_s=FRAME_S)
 
     kinds = [pr.kind for pr in prompts]
-    assert kinds == [PromptKind.FILM_PARTS, PromptKind.LEADER, PromptKind.LOAD]
+    assert kinds == [PromptKind.FILM_PARTS, PromptKind.LEADER, PromptKind.LOAD, PromptKind.TEACH, PromptKind.TEACH]
     leader = prompts[1]
     assert leader.text == "Add a leader of at least 70 mm."
     assert SHORT_STRIP_WARNING in leader.detail

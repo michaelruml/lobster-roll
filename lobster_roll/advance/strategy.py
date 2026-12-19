@@ -19,6 +19,11 @@ strategy can tell where the film ends yet; a Roll scan stops at the frame count 
 Presets are editable: the pitch and the frames per strip the user sets for a format are saved through
 `lobster_roll.prefs.settings()` and replace the defaults below until `reset_preset()`.
 
+A Roll scan learns the frame spacing from the first frames the user centres (`teach_frames()`, 3 by
+default, 2-5): the travel commanded between two centred frames, in the device's own units. With
+"Remember for this camera and format" it is kept per camera model and format (`taught_pitch_mm`,
+`set_taught_pitch_mm`) and offered the next time.
+
 The Settings page (`settings_panel`) also saves which strategy and format are chosen and the leader
 length; `current_strategy()` builds the chosen strategy from them.
 """
@@ -36,6 +41,7 @@ from lobster_roll.advance.strip import strip_length_mm
 __all__ = [
     "DEFAULT_LEADER_MM",
     "DEFAULT_PRESET",
+    "DEFAULT_TEACH_FRAMES",
     "DETECT",
     "DETECTION_PENDING",
     "FILM_PARTS_CHECK",
@@ -47,6 +53,8 @@ __all__ = [
     "PITCH_MAX_MM",
     "PITCH_MIN_MM",
     "PRESETS",
+    "TEACH_FRAMES_MAX",
+    "TEACH_FRAMES_MIN",
     "AdvanceContext",
     "AdvanceStrategy",
     "Correction",
@@ -68,6 +76,10 @@ __all__ = [
     "set_preset_pitch_mm",
     "set_selected_preset",
     "set_selected_strategy",
+    "set_taught_pitch_mm",
+    "set_teach_frames",
+    "taught_pitch_mm",
+    "teach_frames",
 ]
 
 log = logging.getLogger("lobster_roll.advance")
@@ -79,6 +91,9 @@ FRAMES_PER_STRIP_MAX = 99
 LEADER_MIN_MM = 0.0
 LEADER_MAX_MM = 300.0
 DEFAULT_LEADER_MM = 70.0            # the clear leader that comes with the kit
+TEACH_FRAMES_MIN = 2                # frames a Roll scan centres to learn the spacing (Michael, 2026-12-18)
+TEACH_FRAMES_MAX = 5
+DEFAULT_TEACH_FRAMES = 3
 
 FIXED = "fixed"                     # the two strategies, as saved
 DETECT = "detect"
@@ -91,6 +106,7 @@ FILM_PARTS_CHECK = "Check the O-rings, the film Insert and the 35 mm adapters ma
 STRATEGY_KEY = "advance/strategy"
 PRESET_KEY = "advance/preset"
 LEADER_KEY = "advance/leader_mm"
+TEACH_KEY = "advance/teach_frames"
 
 STANDARD = "standard"
 TYPICAL = "typical; check your camera"
@@ -244,6 +260,43 @@ def set_leader_mm(mm: float) -> None:
     if not LEADER_MIN_MM <= mm <= LEADER_MAX_MM:
         raise ValueError(f"a leader is {LEADER_MIN_MM:g}–{LEADER_MAX_MM:g} mm, not {mm:g} mm")
     prefs.settings().setValue(LEADER_KEY, float(mm))
+
+
+def teach_frames() -> int:
+    """How many frames a Roll scan has the user centre to learn the frame spacing (default 3, 2-5)."""
+    return int(_saved(TEACH_KEY, DEFAULT_TEACH_FRAMES, TEACH_FRAMES_MIN, TEACH_FRAMES_MAX))
+
+
+def set_teach_frames(n: int) -> None:
+    if not TEACH_FRAMES_MIN <= n <= TEACH_FRAMES_MAX or int(n) != n:
+        raise ValueError(f"frames to teach is a whole number {TEACH_FRAMES_MIN}–{TEACH_FRAMES_MAX}, not {n}")
+    prefs.settings().setValue(TEACH_KEY, int(n))
+
+
+def _taught_key(camera: str, name: str) -> str:
+    return _key(_preset(name), f"taught/{camera.replace('/', '_')}")
+
+
+def taught_pitch_mm(camera: str | None, name: str) -> float | None:
+    """The frame spacing a Roll scan learned and was asked to remember for camera model `camera` and
+    format `name`, in the device's own mm; None when there is none."""
+    if not camera:
+        return None
+    value = _saved(_taught_key(camera, name), 0.0, PITCH_MIN_MM, PITCH_MAX_MM)
+    return value or None
+
+
+def set_taught_pitch_mm(camera: str, name: str, pitch_mm: float | None) -> None:
+    """Remember the learned spacing for camera model `camera` and format `name` (None forgets it)."""
+    if not camera:
+        raise ValueError("the spacing is remembered per camera model; there is none")
+    key = _taught_key(camera, name)
+    if pitch_mm is None:
+        prefs.settings().remove(key)
+        return
+    if not PITCH_MIN_MM <= pitch_mm <= PITCH_MAX_MM:
+        raise ValueError(f"a frame is {PITCH_MIN_MM:g}–{PITCH_MAX_MM:g} mm, not {pitch_mm:g} mm")
+    prefs.settings().setValue(key, float(pitch_mm))
 
 
 def reset_preset(name: str) -> None:

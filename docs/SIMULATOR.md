@@ -441,7 +441,10 @@ the launcher (`lobster_roll.__main__.prepare()` and `install()`), with the test 
   drives it.
 - `app.start_roll(name, frames, per_strip)` and `app.answer(State.DONE, handle=…)`, which clicks
   Continue on each question after `handle(prompt)` has done its part (`app.loading(format, …)` feeds
-  the strip in at "Load the strip").
+  the strip in at "Load the strip"). A frame that teaches the frame spacing is centred first with the
+  arrows (`app.centre_frame(k)`, `jog_to` on the truth's frame centre). `app.use_saved_spacing(format,
+  pitch)` stands for an earlier roll that remembered the spacing: frame 1 offers it, and the scan
+  runs at that distance without teaching.
 - `app.wait(cond, what, timeout_s)`: waits on the event loop, never a fixed sleep.
 
 A new test is a function in a `tests/e2e/test_*.py` file that takes `app`. Scenario 1, shortened:

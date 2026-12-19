@@ -3,8 +3,8 @@
     spec = RollSpec.from_settings("Roll_012", frames=36)    # format, pitch, strips, leader: Settings
     job = RollJob(spec, device=lambda: manual.client, camera=lambda: manual.camera)
     job.prompt.connect(panel.ask)          # a Prompt: the panel shows it, Continue calls job.answer()
-    job.start()                            # ARM -> LOAD -> per frame SETTLE, CAPTURE, SAVED, ADVANCE -> DONE
-    job.pause(); job.resume(); job.stop(); job.retake()
+    job.start()                            # ARM -> LOAD -> TEACH -> per frame SETTLE, CAPTURE, SAVED, ADVANCE -> DONE
+    job.pause(); job.resume(); job.stop(); job.retake(); job.teach_again()
 
 States (`State`), each entered only from a slot that reacts to a signal: the device thread's result, the
 camera worker's `captured` / `error` / `controls_changed`, the user's answer to a prompt, or a button.
@@ -22,6 +22,23 @@ Nothing blocks the GUI thread and nothing polls.
   plus the leader plus half a frame (`strip.load_move_mm`), so every later frame position includes the
   leader. A roll is one long strip or several cut strips of `frames_per_strip` frames each; after the
   last frame of a strip the film is moved out (`strip.eject_move_mm`) and the job comes back here.
+- `TEACH`: the first `teach_frames` frames of the roll (3 by default, 2-5, Settings › Frame advance; no
+  more than the first strip holds) teach the frame spacing. Each arrives and settles as before (the
+  "image did not move" check included), then the job asks "Centre frame 1 on the lines with ← →, then
+  press Return." (`PromptKind.TEACH`); the user centres it with Manual mode's jogs and confirms, the job
+  reads the device's position (`status`), lets the film settle again and scans the frame as any other,
+  so no frame is wasted. The learned spacing is the travel commanded from one centred frame to the
+  next, averaged (`frame 1 to frame N ÷ (N − 1)`): the device's own units, so an error in its steps
+  per mm cancels out. It is saved as `pitch_override_mm` in `.roll.json` and used for every later move
+  ("Frame spacing learned: 77.3 mm."); with `remember_spacing` it is also kept for the camera model and
+  format (`strategy.set_taught_pitch_mm`), and the next roll's frame 1 offers it (Continue: use it;
+  `teach_again()`: teach anyway). A spacing more than `TEACH_MAX_CHANGE` from the one expected is not
+  used. Each frame to teach stops `TEACH_SHORT` of its move short of where it is expected, so the user
+  brings it forward onto the lines: a reverse move ends a gear play off (the forward finish takes up
+  the play only on the downstream roller), which would put that play into the spacing; forward moves
+  land where asked. A frame confirmed without being moved is taken to stand where it was expected (the
+  shortfall is added back), so Return pressed at once teaches nothing wrong. A fault loses the position
+  the next spacing is measured from; the frame confirmed after it (the position question) starts afresh.
 - per frame: `SETTLE` (`settle_s`, 0.5-1 s, on the device clock; the exposure is read back; with live
   view on, `FRESH_LIVE_FRAMES` frames taken after the film stopped arrive, and after a move the
   "image did not move" check (`motion_check`) and the strategy look at them) -> `CAPTURE` -> `SAVED`
@@ -110,12 +127,14 @@ __all__ = [
     "default_roll_dir",
     "frame_stem",
     "is_camera_raw",
+    "learned_text",
     "load_state",
     "next_roll_name",
     "resumable_text",
     "roll_dir",
     "roll_folder_name",
     "set_roll_dir",
+    "teach_text",
     "too_short_text",
     "write_state",
 ]
@@ -139,6 +158,10 @@ CORRECTION_CONFIDENCE = 0.5              # a detector's offset below this confid
 CORRECTION_MIN_MM = 0.05                 # less than this is not worth a move
 FALLBACK_MAX_MOVE_MM = 200.0             # when the device has not said its own limit
 LOCKED_CONTROLS = ("shutter", "aperture", "iso")   # white balance only tints live view: not locked
+TEACH_MAX_CHANGE = 0.2                   # est.: a learned spacing further than this from the expected is a mistake
+# est.: a frame to teach stops this much of its move short, more than the rollers' error (2 %) and a camera's
+# spacing (3 %) put it off, so it is always centred coming forward
+TEACH_SHORT = 0.05
 
 SHORT_STRIP_WARNING = "Short strip: the hand-over between the rollers has little margin."
 TOO_SHORT = "This strip is too short to cross between the rollers."
@@ -155,6 +178,7 @@ class State(StrEnum):
     IDLE = "IDLE"            # made, not started (or refused to start)
     ARM = "ARM"
     LOAD = "LOAD"
+    TEACH = "TEACH"          # a frame waits to be centred, to learn the frame spacing
     SETTLE = "SETTLE"
     CAPTURE = "CAPTURE"
     SAVED = "SAVED"
@@ -165,7 +189,7 @@ class State(StrEnum):
     FAULT = "FAULT"
 
 
-RUNNING = (State.ARM, State.LOAD, State.SETTLE, State.CAPTURE, State.SAVED, State.ADVANCE)
+RUNNING = (State.ARM, State.LOAD, State.TEACH, State.SETTLE, State.CAPTURE, State.SAVED, State.ADVANCE)
 ENDED = (State.DONE, State.STOPPED)
 
 
@@ -174,12 +198,15 @@ class PromptKind(StrEnum):
     LEADER = "leader"           # how much leader the strips need, and how long the one used is
     LOAD = "load"               # load the next strip
     POSITION = "position"       # after a fault or a restart: is this frame centred in the gate?
+    TEACH = "teach"             # centre this frame on the lines: the frame spacing is learned from it
 
 
 @dataclass(frozen=True)
 class Prompt:
     """A question the job waits on. The UI shows `text` (and `detail`) with a Continue button that calls
-    `job.answer()`; for `LEADER`, `answer(leader_mm)` with the leader used (`leader_mm` is the default)."""
+    `job.answer()`; for `LEADER`, `answer(leader_mm)` with the leader used (`leader_mm` is the default).
+    A `TEACH` prompt with `saved_pitch_mm` offers that spacing: Continue uses it, `job.teach_again()`
+    teaches anyway; `remember` says whether "Remember for this camera and format" can be offered."""
 
     kind: PromptKind
     text: str
@@ -187,6 +214,8 @@ class Prompt:
     leader_needed_mm: float = 0.0
     leader_mm: float = 0.0
     frame: int = 0
+    saved_pitch_mm: float | None = None
+    remember: bool = False
 
 
 # --- Settings and names ---------------------------------------------------------------------------
@@ -262,6 +291,17 @@ def resumable_text(name: str, frame: int) -> str:
     return f"{name} can be resumed at frame {frame}."
 
 
+def learned_text(pitch_mm: float) -> str:
+    return f"Frame spacing learned: {pitch_mm:.1f} mm."
+
+
+def teach_text(frame: int) -> str:
+    """What a TEACH prompt asks: the keys are named for the first frame only."""
+    if frame == 1:
+        return "Centre frame 1 on the lines with ← →, then press Return."
+    return f"Centre frame {frame}, then press Return."
+
+
 # --- The roll and its saved state -----------------------------------------------------------------
 
 
@@ -277,14 +317,19 @@ class RollSpec:
     strategy: str = s.FIXED
     leader_mm: float = s.DEFAULT_LEADER_MM
     output: str = ""                     # the Output folder ("" : `roll_dir()`)
+    teach_frames: int = s.DEFAULT_TEACH_FRAMES   # frames centred to learn the spacing (fewer on a short first strip)
+    camera: str = ""                     # the camera model, which a remembered spacing belongs to
 
     @classmethod
-    def from_settings(cls, name: str, frames: int = DEFAULT_FRAMES, output: Path | None = None) -> RollSpec:
-        """The roll as Settings › Frame advance has it now: format, distance, frames per strip, leader."""
+    def from_settings(cls, name: str, frames: int = DEFAULT_FRAMES, output: Path | None = None,
+                      camera: str = "") -> RollSpec:
+        """The roll as Settings › Frame advance has it now: format, distance, frames per strip, leader,
+        frames to teach; `camera` is the camera model."""
         preset = s.selected_preset()
         return cls(name=name, frames=frames, frames_per_strip=s.preset_frames_per_strip(preset),
                    pitch_mm=s.preset_pitch_mm(preset), preset=preset, strategy=s.selected_strategy(),
-                   leader_mm=s.leader_mm(), output=str(output or roll_dir()))
+                   leader_mm=s.leader_mm(), output=str(output or roll_dir()), teach_frames=s.teach_frames(),
+                   camera=camera)
 
     def strips(self) -> list[int]:
         """Frames on each strip, in order: full strips, then what is left over."""
@@ -307,6 +352,12 @@ class RollSpec:
     def make_strategy(self) -> s.AdvanceStrategy:
         return s.FrameDetection(self.pitch_mm) if self.strategy == s.DETECT else s.FixedIncrement(self.pitch_mm)
 
+    def frames_to_teach(self) -> int:
+        """How many frames teach the spacing: `teach_frames`, no more than the first strip holds; 0 when
+        fewer than two are left (one frame has no spacing)."""
+        n = min(self.teach_frames, self.strips()[0])
+        return n if n >= s.TEACH_FRAMES_MIN else 0
+
 
 @dataclass
 class RollState:
@@ -321,6 +372,12 @@ class RollState:
     exposure: dict[str, str] = field(default_factory=dict)
     raw_suffix: str = ""
     message: str = ""
+    # The frame spacing learned (or the remembered one used), in the device's mm; None: the spec's pitch.
+    pitch_override_mm: float | None = None
+    teach_frames: int = 0                                # frames still teaching up to this one (0: done)
+    taught_mm: list[float] = field(default_factory=list)  # the travel between consecutive centred frames
+    teach_frame: int = 0                                 # the last frame centred while teaching
+    teach_pos_mm: float | None = None                    # the device's position there (None: not known)
     version: int = STATE_VERSION
     updated: str = ""
 
@@ -401,6 +458,7 @@ class RollJob(QObject):
     frame_saved = Signal(int, Path)
     refused = Signal(str)                 # did not start, or aborted at ARM before the film moved
     faulted = Signal(str)
+    spacing_set = Signal(float)           # the spacing moved by from now on (learned or remembered), device mm
     finished = Signal(Path, str)          # DONE: the folder and the roll's name
     stopped = Signal(Path, int)           # STOPPED: the folder and how many frames it holds
 
@@ -431,6 +489,7 @@ class RollJob(QObject):
         self.roll = RollState(spec, "")
         self.pending_prompt: Prompt | None = None
         self.last_message = ""
+        self.remember_spacing = False     # keep the spacing learned for this camera and format
 
         self._step = 0                    # bumped on every state change: results of older steps are dropped
         self._camera: Any = None
@@ -460,6 +519,9 @@ class RollJob(QObject):
         self._live_fresh = 0              # live frames received since the film last stopped
         self._live_gave_up = False        # live view sent nothing for LIVE_WAIT_MS this SETTLE
         self._live_timer = False          # that wait is armed
+        self._mark_then: Callable[[float | None], None] | None = None   # what reads the position asked for
+        self._short_mm = 0.0              # how far short of the expected frame the last move stopped on purpose
+        self._landed_pos: float | None = None   # the device's position where that move ended
 
         self._device_result.connect(self._on_device_result)
 
@@ -473,6 +535,12 @@ class RollJob(QObject):
     def running(self) -> bool:
         return self.state in RUNNING
 
+    @property
+    def pitch_mm(self) -> float:
+        """The frame spacing the job moves by: the learned (or remembered) one, else the spec's."""
+        override = self.roll.pitch_override_mm
+        return self.spec.pitch_mm if override is None else override
+
     @classmethod
     def restore(cls, folder: Path, **kwargs) -> RollJob:
         """The job saved in `folder/.roll.json` (after an app restart), paused: `resume()` carries on."""
@@ -483,6 +551,8 @@ class RollJob(QObject):
         job.folder = Path(folder)
         job.roll = state
         job.roll.folder = str(folder)
+        if state.pitch_override_mm is not None:
+            job._use_pitch(state.pitch_override_mm)
         job._needs_position = True
         job.state = State.PAUSE
         return job
@@ -513,7 +583,7 @@ class RollJob(QObject):
                          "can be written to, then click Start Roll Scan again.")
             return
         self.folder, self._created_folder = folder, True
-        self.roll = RollState(self.spec, str(folder), state=State.ARM)
+        self.roll = RollState(self.spec, str(folder), state=State.ARM, teach_frames=self.spec.frames_to_teach())
         self._save()
         if self.spec.strategy == s.DETECT or isinstance(self.strategy, s.FrameDetection):
             self._say(f"{s.DETECTION_PENDING} {NO_END_YET.format(n=self.spec.frames)}")
@@ -533,6 +603,20 @@ class RollJob(QObject):
             self._after_load(leader_mm)
         elif prompt.kind == PromptKind.POSITION:
             self._after_position()
+        elif prompt.kind == PromptKind.TEACH:
+            if prompt.saved_pitch_mm is not None:
+                saved = prompt.saved_pitch_mm
+                self._mark(lambda pos: self._use_saved(saved, pos))
+            else:
+                self._mark(self._after_teach)
+
+    def teach_again(self) -> None:
+        """Teach Again, on frame 1's offer of a remembered spacing: centred, and taught like the others."""
+        prompt = self.pending_prompt
+        if prompt is None or prompt.kind != PromptKind.TEACH or prompt.saved_pitch_mm is None:
+            return
+        self.pending_prompt = None
+        self._mark(self._after_teach)
 
     def cancel(self) -> None:
         """The prompt was dismissed: at ARM nothing has moved, so the job ends there; later it stops."""
@@ -715,8 +799,9 @@ class RollJob(QObject):
             self._load()
             return
         self._strip_leader = leader
+        self.roll.teach_pos_mm = None         # the strip is zeroed again: positions before mean nothing
         self._say("Bringing the first frame to the gate…")
-        move = load_move_mm(leader, self.spec.pitch_mm)
+        move = self._short(self.roll.next_frame, load_move_mm(leader, self.pitch_mm))
         self._moving_to(self.roll.next_frame, move)
         self._run("load", lambda c: (c.zero(), self._move(c, move))[1], moving=True)
 
@@ -749,6 +834,9 @@ class RollJob(QObject):
         if self._after_move and not self._check_move():
             return
         self._after_move = False
+        if self._to_teach(self.roll.gate_frame):
+            self._ask_teach()
+            return
         self._capture(self.roll.gate_frame)
 
     def _live_wanted(self) -> bool:
@@ -793,6 +881,7 @@ class RollJob(QObject):
             if (c.offset_mm is not None and not self._corrected and c.confidence >= CORRECTION_CONFIDENCE
                     and abs(c.offset_mm) >= CORRECTION_MIN_MM):
                 self._corrected = True
+                self._short_mm = 0.0      # the detector centres the frame: it no longer stands short
                 mm = c.offset_mm
                 self._enter(State.ADVANCE)
                 self._moving_to(self.roll.gate_frame, mm)
@@ -847,14 +936,14 @@ class RollJob(QObject):
             self._enter(State.ADVANCE)
             last = k >= self.spec.frames
             self._say("Moving the strip out…")
-            move = eject_move_mm(in_strip, frames, self.spec.pitch_mm)
+            move = eject_move_mm(in_strip, frames, self.pitch_mm)
             self._moving_to(0, move)
             self._run("done" if last else "eject", lambda c: self._move(c, move), moving=True)
             return
         self._enter(State.ADVANCE)
         context = s.AdvanceContext(frame=k + 1, frame_in_strip=in_strip + 1, frames_per_strip=frames,
                                    leader_mm=self._strip_leader)
-        mm = self.strategy.next_move_mm(context) + self._carry_mm
+        mm = self._short(k + 1, self.strategy.next_move_mm(context)) + self._carry_mm
         self._live_before = self._fresh_live()
         self._corrected = False
         self._moving_to(k + 1, mm)
@@ -887,6 +976,7 @@ class RollJob(QObject):
             self._live_fresh = 0                   # live frames from here on show where it stopped
             if isinstance(result, p.DoneEvent):
                 self._carry_mm = self._requested_mm - result.moved_mm
+                self._landed_pos = result.pos_mm
         if self._stop_requested:
             self._finish_stopped()
             return
@@ -913,6 +1003,10 @@ class RollJob(QObject):
             self._settle_part_done()
         elif what == "hello":
             self._after_hello(result)
+        elif what == "mark":
+            then, self._mark_then = self._mark_then, None
+            if then is not None:
+                then(result if isinstance(result, float) else None)
 
     def _after_hello(self, hello: object) -> None:
         client = self._client()
@@ -934,12 +1028,147 @@ class RollJob(QObject):
         self._needs_position = False
         self._after_move = False          # the user has centred the frame: nothing to check against
         self._carry_mm = 0.0              # and the film stands where it should
+        self._short_mm = 0.0
+        if self._teaching(self.roll.gate_frame):     # a centred frame: the next spacing is measured from it
+            self._mark(lambda pos: self._after_position_mark(pos))
+            return
+        self._carry_on_from_position()
+
+    def _after_position_mark(self, pos: float | None) -> None:
+        self._taught(self.roll.gate_frame, pos, measure=False)
+        self._carry_on_from_position()
+
+    def _carry_on_from_position(self) -> None:
         k = self.roll.gate_frame
         if k <= self.frames_saved:        # that frame is already on disk: the film moves on from it
             self._save()
             self._advance()
         else:
             self._settle()
+
+    # --- TEACH ------------------------------------------------------------------------------------
+
+    def _teaching(self, k: int) -> bool:
+        """Frame k is one of those still teaching the spacing."""
+        return 1 <= k <= self.roll.teach_frames
+
+    def _short(self, k: int, mm: float) -> float:
+        """The move `mm` that brings frame k to the gate, stopped `TEACH_SHORT` short while k teaches."""
+        self._short_mm = TEACH_SHORT * mm if self._teaching(k) and self.roll.teach_frame < k and mm > 0 else 0.0
+        return mm - self._short_mm
+
+    def _to_teach(self, k: int) -> bool:
+        """Frame k, settled in the gate, still has to be centred to teach the spacing."""
+        return self._teaching(k) and self.roll.teach_frame < k
+
+    def _ask_teach(self) -> None:
+        """The frame in the gate has settled and the picture moved: ask for it to be centred."""
+        k = self.roll.gate_frame
+        if self._interrupted(self._settle):
+            return
+        self._enter(State.TEACH)
+        self._save()
+        saved = None
+        if k == 1:
+            saved = s.taught_pitch_mm(self.spec.camera, self.spec.preset)
+        n = self.roll.teach_frames
+        if saved is not None:
+            detail = (f"Saved spacing for this camera and format: {saved:.1f} mm. Teach Again centres the first "
+                      f"{n} frames to learn it anew.")
+        elif k == 1:
+            detail = (f"The frame spacing is learned from the first {n} frames, each scanned as usual. Each "
+                      "stops a little short: bring it forward onto the lines.")
+        else:
+            detail = f"Teaching the frame spacing: frame {k} of {n}. Bring it forward onto the lines."
+        self._ask(Prompt(PromptKind.TEACH, teach_text(k), detail, frame=k, saved_pitch_mm=saved,
+                         remember=bool(self.spec.camera)))
+
+    def _mark(self, then: Callable[[float | None], None]) -> None:
+        """Read the device's position (the frame in the gate is centred), then `then(pos_mm)`."""
+        self._enter(State.TEACH)
+        self._mark_then = then
+        self._run("mark", lambda c: float(c.status().pos_mm))
+
+    def _untouched(self, pos: float | None) -> bool:
+        """The film has not moved since the job's move stopped short: the user confirmed it as it was."""
+        return pos is not None and self._landed_pos is not None and abs(pos - self._landed_pos) < 1e-4
+
+    def _after_teach(self, pos: float | None) -> None:
+        untouched = self._untouched(pos)
+        if untouched and pos is not None:
+            pos += self._short_mm          # where the job expected the frame
+        self._taught(self.roll.gate_frame, pos)
+        self._centred(untouched)
+
+    def _use_saved(self, pitch_mm: float, pos: float | None) -> None:
+        """Frame 1 is centred and the remembered spacing is used: no more teaching on this roll."""
+        self.roll.teach_frames = 0
+        self._set_pitch(pitch_mm)
+        self._say(f"Using the saved frame spacing: {pitch_mm:.1f} mm.")
+        self._centred(self._untouched(pos))
+
+    def _centred(self, untouched: bool = False) -> None:
+        """The user has centred the frame in the gate: scan it where it stands. Left `untouched`, it still
+        stands short of where it was expected: the next move adds that back."""
+        self._carry_mm = self._carry_mm + self._short_mm if untouched else 0.0
+        self._short_mm = 0.0
+        self._corrected = True            # no detector moves it off the centre again
+        self._live_fresh = 0              # live frames from here on show where the user left it
+        self._save()
+        self._settle()
+
+    def _taught(self, k: int, pos: float | None, measure: bool = True) -> None:
+        """Frame k was centred at device position `pos`: the travel from the frame before is one spacing
+        (unless `measure` is off: after a fault the position before is not trusted). The last frame to
+        teach ends the teaching.
+
+        The travel counted is what was commanded: the advance as asked plus the user's jogs. The device
+        rounds the advance to whole steps, and `_carry_mm` (what it fell short by) adds that back, so a
+        frame confirmed without a jog teaches exactly the spacing asked for, not one biased by a step."""
+        roll = self.roll
+        if measure and pos is not None and roll.teach_pos_mm is not None and roll.teach_frame == k - 1:
+            roll.taught_mm.append(pos - roll.teach_pos_mm + self._carry_mm)
+        roll.teach_frame, roll.teach_pos_mm = k, pos
+        if k >= roll.teach_frames:
+            self._learn()
+        self._save()
+
+    def _learn(self) -> None:
+        roll = self.roll
+        roll.teach_frames = 0
+        if not roll.taught_mm:
+            log.info("roll %s: no spacing measured while teaching; %g mm kept", self.spec.name, self.pitch_mm)
+            return
+        pitch = sum(roll.taught_mm) / len(roll.taught_mm)
+        expected = self.pitch_mm
+        if not s.PITCH_MIN_MM <= pitch <= s.PITCH_MAX_MM or abs(pitch - expected) > TEACH_MAX_CHANGE * expected:
+            text = (f"The frames centred are {pitch:.1f} mm apart, too far from {expected:g} mm to be this "
+                    f"film's spacing. The scan goes on at {expected:g} mm.")
+            self.warning.emit(text)
+            self._say(text)
+            return
+        self._set_pitch(pitch)
+        if self.remember_spacing and self.spec.camera:
+            try:
+                s.set_taught_pitch_mm(self.spec.camera, self.spec.preset, round(pitch, 4))
+            except Exception as e:  # noqa: BLE001 — the scan goes on without the remembered spacing
+                log.warning("could not remember the spacing: %s", e)
+        self._say(learned_text(pitch))
+
+    def _set_pitch(self, pitch_mm: float) -> None:
+        self.roll.pitch_override_mm = round(pitch_mm, 4)
+        self._use_pitch(pitch_mm)
+        self.spacing_set.emit(pitch_mm)
+
+    def _use_pitch(self, pitch_mm: float) -> None:
+        """Move by `pitch_mm` from now on (the strategy's distance)."""
+        strategy = self.strategy
+        if isinstance(strategy, s.FrameDetection):
+            strategy.fallback.pitch_mm = float(pitch_mm)
+        elif isinstance(strategy, s.FixedIncrement):
+            strategy.pitch_mm = float(pitch_mm)
+        else:
+            log.info("strategy %r has no pitch to set; it keeps its own", strategy)
 
     def _moving_to(self, frame: int, mm: float) -> None:
         """A move of `mm` starts: until it ends the film's position is unknown (saved as gate_frame 0)."""
@@ -1064,6 +1293,8 @@ class RollJob(QObject):
         self._capturing = None
         self._awaiting_controls = False
         self.pending_prompt = None
+        self._mark_then = None
+        self.roll.teach_pos_mm = None     # where the film stands is checked again before it is trusted
         self._enter(State.FAULT)
         self.roll.message = text
         self._save()

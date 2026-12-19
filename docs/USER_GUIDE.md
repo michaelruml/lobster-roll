@@ -167,12 +167,15 @@ that is where the strip passes from the first roller to the second, not a calibr
 - **Film format:** 35 mm, or 120 in 6×4.5, 6×6, 6×7 or 6×9. It sets the distance and the frames per
   strip.
 - **Distance:** one frame along the film. 35 mm is standard (38 mm). Every 120 distance depends on the
-  camera that shot the film (typically 47, 63, 77 and 92 mm), so check yours: scan a few frames in
-  Manual mode and adjust.
+  camera that shot the film (typically 47, 63, 77 and 92 mm). A Roll scan learns the real distance
+  from the first frames you centre ([Teaching the frame spacing](#teaching-the-frame-spacing)), so this
+  only has to be close.
 - **Frames per strip:** how many frames you cut each strip to. A Roll scan asks for the next strip
   after this many.
 - **Leader:** the length of your clear leader (the kit's is 70 mm). See
   [Short strips and the leader](#short-strips-and-the-leader).
+- **Frames to teach:** how many frames a Roll scan asks you to centre at the start, to learn the
+  distance between frames: 3, or 2 to 5. More frames give a more exact distance.
 
 Your own distance and frames per strip are kept for each format.
 
@@ -190,9 +193,31 @@ A Roll scan takes a whole roll, frame by frame, into its own folder, then opens 
    - takes one test picture and stops if it is not a RAW;
    - sets the exposure once and keeps it for the whole roll.
 4. "Load the first strip, leader first, then click Continue." Feed the strip in until the first
-   roller holds it, then click **Continue**. The film moves to frame 1, and the scan runs.
-5. After the last frame of a strip, the strip comes out and the app asks for the next one.
-6. "Roll scanned: 36 frames." The roll opens in Convert.
+   roller holds it, then click **Continue**. The film moves to frame 1.
+5. "Centre frame 1 on the lines with ← →, then press Return." The first few frames teach the scan
+   the distance between frames ([below](#teaching-the-frame-spacing)). Then the scan runs by itself.
+6. After the last frame of a strip, the strip comes out and the app asks for the next one.
+7. "Roll scanned: 36 frames." The roll opens in Convert.
+
+### Teaching the frame spacing
+
+Cameras space frames differently, especially on 120, and nobody can measure that to a tenth of a
+millimetre. So the scan learns it: you centre the first 3 frames (**Frames to teach** in Settings ›
+Frame advance), and the app measures how far it moved the film from one to the next.
+
+- Each frame stops a little short of the lines. Bring it forward with <kbd>→</kbd>, and
+  <kbd>Alt</kbd>+<kbd>→</kbd> for the last bit, until it sits evenly on the centre line, then press
+  <kbd>Return</kbd>. Coming forward is more exact than going back, so if you go past the line, go back
+  a little more than you need and come forward again.
+- "Centre frame 2, then press Return." Each frame you centre is scanned as usual: none is wasted.
+- "Frame spacing learned: 77.3 mm." The rest of the roll moves by that distance. A resumed roll keeps it.
+
+Tick **Remember for this camera and format** to keep the distance for your camera and this film
+format. The next roll then offers **Use Saved Spacing (77.3 mm)** at frame 1 (<kbd>Return</kbd>); centre
+frame 1 and the scan runs on at once. **Teach Again** learns it anew.
+
+If the frames you centred are far apart from the distance expected (more than a fifth of it), the
+scan says so and goes on at the distance in Settings: you may have centred the wrong frame.
 
 **An uncut roll** goes through in one piece and needs no leader. Set Frames per strip to at least the
 roll's frame count (36 for a 36-exposure roll).

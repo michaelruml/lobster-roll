@@ -107,8 +107,11 @@ class Harness(unittest.TestCase):
         return self.camera.camera  # type: ignore[return-value]
 
     def make_job(self, **spec) -> RollJob:
+        """A job for `spec`. It does not teach the frame spacing unless `teach_frames` is given: these tests
+        scan at the distance set, and frames to teach wait for a person to centre them (test_teach.py)."""
         spec.setdefault("frames", 6)
         spec.setdefault("leader_mm", 70.0)
+        spec.setdefault("teach_frames", 0)
         job = RollJob(RollSpec(name="Roll_012", output=str(self.tmp), **spec),
                       device=lambda: self.client, camera=lambda: self.camera, settle_s=0.5)
         self.addCleanup(job.shutdown)

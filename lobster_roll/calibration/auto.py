@@ -179,7 +179,9 @@ class SetupResult:
     it was not measured); `backlash_mm` each roller's gear play (None: not measured); `quotient` the
     second roller's film travel over the first's for the same turn, before the new trim (None: not
     measured); `film_per_mm` the first roller's film mm per mm asked, from the perforations (None: no
-    perforations); `block` what to write with `config.set calib`."""
+    perforations); `block` what to write with `config.set calib`; `view_mm` the film the live view shows
+    across its width, in mm (from the perforations, else from the first roller's scale), which the Capture
+    page's overlay is drawn to."""
 
     block: CalibBlock
     scale_px: tuple[float, float | None]
@@ -187,6 +189,7 @@ class SetupResult:
     quotient: float | None
     film_per_mm: float | None
     summary: str
+    view_mm: float | None = None
 
     @property
     def encoded(self) -> str:
@@ -381,7 +384,7 @@ class AutoSetup:
                 second, frame = yield from self._roller(1, frame, px_per_film_mm)
         self._phase = Phase.RETURN
         yield from self._return(home, first.scale_px)
-        return self._solve(first, second, px_per_film_mm)
+        return self._solve(first, second, px_per_film_mm, width)
 
     def _look(self) -> _Step:
         """A frame of film at rest: frames until two in a row agree within `SETTLE_PX`."""
@@ -504,7 +507,8 @@ class AutoSetup:
                 return
             yield from self._move(-off_mm)
 
-    def _solve(self, first: _Roller, second: _Roller | None, px_per_film_mm: float | None) -> SetupResult:
+    def _solve(self, first: _Roller, second: _Roller | None, px_per_film_mm: float | None,
+               width: int) -> SetupResult:
         cur = self.current
         film_per_mm = first.scale_px / px_per_film_mm if px_per_film_mm is not None else None
         quotient = second.scale_px / first.scale_px if second is not None else None
@@ -521,6 +525,7 @@ class AutoSetup:
             quotient=quotient,
             film_per_mm=film_per_mm,
             summary=_summary(backlash, quotient, film_per_mm),
+            view_mm=width / (px_per_film_mm or first.scale_px),
         )
 
 

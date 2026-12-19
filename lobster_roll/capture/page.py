@@ -19,13 +19,21 @@ Nothing here names a motor or a nip, and tension is not a control: the UI speaks
 
 The page's keys are page-local `QShortcut`s in `shortcuts`, on only while the Capture tab shows.
 DumbConvert's own keys (← → Space Return…) are off there: set_tab enables them on Convert and Exif only.
+← → move the film 1 mm, Shift 10 mm, Alt about 0.02 mm (`FINE_JOG_MM`), Space advances one frame, Esc
+stops. Return captures a frame, except while the job asks for a frame to be centred (`CENTRING_PROMPTS`):
+then it confirms, as Continue does. C asks to re-centre (`roll_recentre`), only while a scan runs.
+
+**The overlay.** Over the live view, a centre line across the film and the outline of one frame of the
+chosen format (`show_overlay`), drawn to the film the view shows across its width: measured by Set Up
+Robolobster… when it has run (`view_mm`), else read off the picture by the frame finder
+(`check.frame_px_per_mm`), else only the line. While a frame is being centred, both are drawn in the accent.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QLineF, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
@@ -49,11 +57,13 @@ from dumbconvert.exif_panel import ChevronCombo
 from lobster_roll import APP_NAME, DEVICE_NAME
 from lobster_roll.advance import strategy as s
 from lobster_roll.advance.settings_panel import NumberField
+from lobster_roll.calibration.calib_block import ESTIMATE_STEPS_PER_MM
+from lobster_roll.calibration.check import frame_px_per_mm
 from lobster_roll.camera.base import APERTURE, ISO, SHUTTER, WHITE_BALANCE, Control
 from lobster_roll.capture.roll_job import PromptKind, State
 
-__all__ = ["CONTROL_ROWS", "JOGS", "LINK_BADGES", "CapturePage", "EstopButton", "JogButton", "LiveView",
-           "connected_text", "convert_text", "moved_text"]
+__all__ = ["CENTRING_PROMPTS", "CONTROL_ROWS", "FINE_JOGS", "FINE_JOG_MM", "JOGS", "LINK_BADGES", "RECENTRE_KEY",
+           "CapturePage", "EstopButton", "JogButton", "LiveView", "connected_text", "convert_text", "moved_text"]
 
 #: The jog buttons, left to right: (object name, film travel in mm, key). Negative is back.
 JOGS = (
@@ -62,6 +72,18 @@ JOGS = (
     ("jogForward1", 1.0, "Right"),
     ("jogForward10", 10.0, "Shift+Right"),
 )
+#: Alt+← →: a nudge of 2 half-steps at the built-in estimate, about 0.02 mm (est.), for centring a frame.
+FINE_JOG_MM = 2 / ESTIMATE_STEPS_PER_MM
+#: The nudges, keys only (the 1 mm tiles' tooltips name them): (key, film travel in mm, the tile it goes with).
+FINE_JOGS = (
+    ("Alt+Left", -FINE_JOG_MM, "jogBack1"),
+    ("Alt+Right", FINE_JOG_MM, "jogForward1"),
+)
+RECENTRE_KEY = "C"                       # during a scan: stop after this frame and centre it again
+#: The job's questions answered by centring the frame on the lines: Return confirms them, as Continue does.
+CENTRING_PROMPTS = (PromptKind.POSITION,)
+#: The scan's states in which C asks to re-centre: running, past the questions asked before the film moves.
+RECENTRE_STATES = (State.LOAD, State.SETTLE, State.CAPTURE, State.SAVED, State.ADVANCE)
 
 #: The camera's rows: (control, name shown, the short line under it, tooltip).
 CONTROL_ROWS = (
@@ -98,8 +120,8 @@ ARM_PROMPTS = (PromptKind.FILM_PARTS, PromptKind.LEADER)   # asked before the fi
 
 
 def _mm(mm: float) -> str:
-    """10.0 -> "10", 0.5 -> "0.5": film travel as people write it."""
-    return f"{abs(mm):g}"
+    """10.0 -> "10", 0.5 -> "0.5", 0.0196 -> "0.02": film travel as people write it."""
+    return f"{round(abs(mm), 2):g}"
 
 
 def moved_text(mm: float) -> str:
@@ -252,9 +274,13 @@ class _NameEdit(QLineEdit):
 
 class LiveView(QWidget):
     """The live view: the newest frame scaled to fit, on the window's own backdrop (nothing painted
-    behind it, as behind the photo on Convert). With no frame, one quiet line says why."""
+    behind it, as behind the photo on Convert). With no frame, one quiet line says why.
+
+    Over the frame, the overlay (see the module doc): a centre line across the film and one frame's
+    outline, `frame_mm` (along, across) drawn at `film_mm()` across the picture's width."""
 
     HINT = "No live view. Connect a camera to see the film."
+    FINDER_EVERY = 5                  # without a measured scale, the frame finder reads every 5th frame
 
     def __init__(self):
         super().__init__()
@@ -263,10 +289,52 @@ class LiveView(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.image: QImage | None = None
         self.hint = self.HINT
+        self.frame_mm: tuple[float, float] | None = None   # the chosen format's frame: (along, across)
+        self.view_mm: float | None = None       # film across the picture's width, measured by the set-up
+        self.found_mm: float | None = None      # the same, as the frame finder last read it
+        self.centring = False                   # a frame is being centred: the overlay in the accent
+        self._frames = 0
 
     def show_frame(self, image: QImage):
         self.image = image
+        if self.view_mm is None and self.frame_mm is not None and self._frames % self.FINDER_EVERY == 0:
+            px_per_mm = frame_px_per_mm(image, self.frame_mm[0])
+            if px_per_mm:                       # none found (a gap, the leader, a moving frame): keep the last
+                self.found_mm = image.width() / px_per_mm
+        self._frames += 1
         self.update()
+
+    def set_overlay(self, frame_mm: tuple[float, float] | None, view_mm: float | None = None):
+        """The frame to outline (None: only the centre line) and the measured film across the view."""
+        if frame_mm != self.frame_mm:
+            self.found_mm = None                # the finder's scale was read on the other format's frames
+            self._frames = 0
+        self.frame_mm = frame_mm
+        self.view_mm = view_mm if view_mm and view_mm > 0 else None
+        self.update()
+
+    def set_centring(self, on: bool):
+        if on != self.centring:
+            self.centring = on
+            self.update()
+
+    def film_mm(self) -> float | None:
+        """Film across the picture's width, in mm: measured, else found, else None (not known yet)."""
+        return self.view_mm or self.found_mm
+
+    def overlay(self) -> tuple[QLineF, QRectF | None] | None:
+        """Where the overlay is drawn, in the widget's pixels: the centre line and the frame's outline
+        (None while the scale is not known). None with no frame to draw it over."""
+        r = self.view_rect()
+        if r.isEmpty():
+            return None
+        x = r.center().x()
+        line = QLineF(x, r.top(), x, r.bottom())
+        mm = self.film_mm()
+        if self.frame_mm is None or mm is None:
+            return line, None
+        along, across = (v * r.width() / mm for v in self.frame_mm)
+        return line, QRectF(x - along / 2, r.center().y() - across / 2, along, across)
 
     def clear(self, hint: str = HINT):
         self.image = None
@@ -287,6 +355,7 @@ class LiveView(QWidget):
         if self.image is not None and not self.image.isNull():
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(self.view_rect(), self.image)
+            self._paint_overlay(p)
         else:
             f = QFont(self.font())
             f.setPixelSize(13)
@@ -294,6 +363,24 @@ class LiveView(QWidget):
             p.setPen(QColor(dc.COLORS["muted"]))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.hint)
         p.end()
+
+    def _paint_overlay(self, p: QPainter):
+        shapes = self.overlay()
+        if shapes is None:
+            return
+        line, outline = shapes
+        colour = QColor(dc.COLORS["accent"] if self.centring else dc.COLORS["accent2"])
+        colour.setAlpha(255 if self.centring else 170)
+        p.save()
+        p.setClipRect(self.view_rect())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(colour, 1.5 if self.centring else 1.0))
+        p.drawLine(line)
+        if outline is not None:
+            p.setPen(QPen(colour, 1.0, Qt.PenStyle.DashLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(outline)
+        p.restore()
 
 
 # --- The page ------------------------------------------------------------------------------------
@@ -324,6 +411,7 @@ class CapturePage(QWidget):
     roll_retake = Signal()                # Retake Frame: the frame in the gate, before the film moves on
     roll_continue = Signal(object)        # Continue on the job's question: the leader used (mm), or None
     roll_cancel = Signal()                # Cancel on a question asked before the film moved
+    roll_recentre = Signal()              # C during a scan: stop after this frame and centre it again
     roll_convert = Signal()               # Convert the N frames scanned, after Stop
     roll_frames_set = Signal(int)         # the roll's frame count was changed
     roll_per_strip_set = Signal(int)      # frames per strip was changed
@@ -567,6 +655,7 @@ class CapturePage(QWidget):
         row.setSpacing(6)
         self.continue_btn = dc.button("Continue", self._continue)
         self.continue_btn.setObjectName("rollContinue")
+        self.continue_btn.setToolTip("Carry on with the scan")
         self.cancel_btn = self._button("Cancel", self.roll_cancel, "rollCancel", "Do not scan this roll")
         row.addWidget(self.continue_btn, 1)
         row.addWidget(self.cancel_btn, 1)
@@ -611,9 +700,14 @@ class CapturePage(QWidget):
         row = QHBoxLayout()
         row.setSpacing(6)
         self.jog_buttons: dict[str, JogButton] = {}
+        fine = {tile: key for key, _, tile in FINE_JOGS}
         for name, mm, key in JOGS:
             way = "forward" if mm > 0 else "back"
-            b = JogButton(mm, lambda m=mm: self.jog.emit(m), f"Move the film {_mm(mm)} mm {way} ({_key_text(key)})")
+            keys = _key_text(key)
+            if name in fine:
+                keys += f"; {_key_text(fine[name])} for about {_mm(FINE_JOG_MM)} mm"
+            tip = f"Move the film {_mm(mm)} mm {way} ({keys})"
+            b = JogButton(mm, lambda m=mm: self.jog.emit(m), tip)
             b.setObjectName(name)
             b.setMinimumWidth(0)
             row.addWidget(b, 1)
@@ -647,10 +741,30 @@ class CapturePage(QWidget):
     def _add_keys(self):
         for name, _, key in JOGS:
             self.add_shortcut(key, self.jog_buttons[name].click)
+        for key, mm, tile in FINE_JOGS:
+            self.add_shortcut(key, lambda m=mm, t=tile: self._nudge(m, t))
         self.add_shortcut("Space", self.advance_btn.click)
-        self.add_shortcut("Return", self.capture_btn.click)
-        self.add_shortcut("Enter", self.capture_btn.click)
+        self.add_shortcut("Return", self._return_key)
+        self.add_shortcut("Enter", self._return_key)
         self.add_shortcut("Esc", self.stop_btn.click)
+        self.recentre_key = self.add_shortcut(RECENTRE_KEY, self._recentre_key)
+
+    def _nudge(self, mm: float, tile: str):
+        """Alt+← →: the nudge, whenever its 1 mm tile could move the film."""
+        if self.jog_buttons[tile].isEnabled():
+            self.jog.emit(mm)
+
+    def _return_key(self):
+        """Return: confirms the centring the job asks for (as Continue), else Capture Frame."""
+        if self.centring:
+            if self.continue_btn.isEnabled():
+                self.continue_btn.click()
+        else:
+            self.capture_btn.click()
+
+    def _recentre_key(self):
+        if self.recentre_allowed:
+            self.roll_recentre.emit()
 
     # --- Keys and the tab ---------------------------------------------------------------------------
 
@@ -666,6 +780,7 @@ class CapturePage(QWidget):
         self.active = on
         for sc in self.shortcuts:
             sc.setEnabled(on)
+        self._sync_keys()
         if on:
             self.setFocus()
             self.activated.emit()
@@ -790,6 +905,12 @@ class CapturePage(QWidget):
     def show_frame(self, image: QImage):
         self.viewer.show_frame(image)
 
+    def show_overlay(self, frame_mm: tuple[float, float] | None, view_mm: float | None = None):
+        """The live view's overlay: the chosen format's frame (along, across, in mm; None: only the centre
+        line) and the film across the view in mm when Set Up Robolobster… measured it (None: the frame
+        finder reads it off the picture)."""
+        self.viewer.set_overlay(frame_mm, view_mm)
+
     def show_captured(self, path: Path):
         """A frame was saved at `path`: Open in Convert is offered for it."""
         self.open_btn.setEnabled(True)
@@ -862,6 +983,21 @@ class CapturePage(QWidget):
             self.setFocus()                       # the arrows move the film again, not the box
 
     @property
+    def centring(self) -> bool:
+        """The job waits for the frame in the gate to be centred on the lines: Return confirms it."""
+        prompt = self.roll_prompt
+        return prompt is not None and prompt.kind in CENTRING_PROMPTS
+
+    @property
+    def recentre_allowed(self) -> bool:
+        """A scan runs and asks nothing: C asks to re-centre."""
+        return self.roll_state in RECENTRE_STATES and self.roll_prompt is None
+
+    def _sync_keys(self):
+        """The keys that work only in one stage are on only then, so elsewhere they reach the widget."""
+        self.recentre_key.setEnabled(self.active and self.recentre_allowed)
+
+    @property
     def roll_busy(self) -> bool:
         """A roll scan is moving the film or taking pictures, not waiting for the user."""
         return self.roll_state not in (*ROLL_IDLE, *ROLL_HELD) and self.roll_prompt is None
@@ -894,3 +1030,5 @@ class CapturePage(QWidget):
         self.stop_roll_btn.setEnabled(not idle)
         self.retake_btn.setEnabled(state in (State.SETTLE, State.CAPTURE, State.SAVED, State.PAUSE))
         self.continue_btn.setEnabled(self.roll_prompt is not None and not self.moving)
+        self.viewer.set_centring(self.centring)
+        self._sync_keys()

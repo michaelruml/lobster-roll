@@ -105,13 +105,22 @@ test, or a frame a roll scan missed.
 |---|---|---|
 | Move back 10 mm / 1 mm | <kbd>Shift</kbd>+<kbd>←</kbd> / <kbd>←</kbd> | Moves the film back |
 | Move forward 1 mm / 10 mm | <kbd>→</kbd> / <kbd>Shift</kbd>+<kbd>→</kbd> | Moves the film forward |
+| | <kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>Alt</kbd>+<kbd>→</kbd> | Nudges the film about 0.02 mm back or forward, for centring a frame |
 | Advance One Frame | <kbd>Space</kbd> | Moves the film by one frame of the chosen format |
 | Capture Frame | <kbd>Return</kbd> | Takes one picture and saves it in the Manual folder |
 | Open in Convert | | Adds the frame you captured last to Convert, as a single frame |
 | Stop | <kbd>Esc</kbd> | Stops the film |
 | Emergency Stop | | Stops the film at once. Click **Reset** to carry on |
 
-The keys work only while the Capture tab shows.
+The keys work only while the Capture tab shows. When a roll scan asks you to centre a frame,
+<kbd>Return</kbd> confirms it instead of taking a picture, and during a scan <kbd>C</kbd> asks to
+centre the frame again.
+
+Live view shows a line across the film at the centre of the gate, and the outline of one frame of the
+format chosen in Settings. Centre a frame by moving it until it sits evenly on the line, inside the
+outline. After **Set Up Robolobster…** the outline is drawn to what the set-up measured with your
+camera; before that, Lobster Roll sizes it from the frame it sees, so it can be missing until a whole
+frame is in view.
 
 Single frames go to `~/Pictures/Lobster Roll/Manual`. Choose another folder in **Settings ›
 Scanning setup › Manual captures**.

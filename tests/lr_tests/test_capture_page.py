@@ -75,9 +75,9 @@ class CapturePageTest(unittest.TestCase):
             self.assertNotIn(banned, text)
 
     def test_tooltips_name_the_keys(self):
-        self.assertEqual(self.btn("jogBack1").toolTip(), "Move the film 1 mm back (←)")
+        self.assertEqual(self.btn("jogBack1").toolTip(), "Move the film 1 mm back (←; Alt+← for about 0.02 mm)")
         self.assertEqual(self.btn("jogBack10").toolTip(), "Move the film 10 mm back (Shift+←)")
-        self.assertEqual(self.btn("jogForward1").toolTip(), "Move the film 1 mm forward (→)")
+        self.assertEqual(self.btn("jogForward1").toolTip(), "Move the film 1 mm forward (→; Alt+→ for about 0.02 mm)")
         self.assertEqual(self.btn("jogForward10").toolTip(), "Move the film 10 mm forward (Shift+→)")
         self.assertIn("(Space)", self.btn("advanceFrame").toolTip())
         self.assertIn("(Return)", self.btn("captureFrame").toolTip())
@@ -90,6 +90,7 @@ class CapturePageTest(unittest.TestCase):
         self.assertEqual(moved_text(10.0), "Moved the film 10 mm forward.")
         self.assertEqual(moved_text(-1.0), "Moved the film 1 mm back.")
         self.assertEqual(moved_text(0.5), "Moved the film 0.5 mm forward.")
+        self.assertEqual(moved_text(-2 / 102.2), "Moved the film 0.02 mm back.")
 
     def test_before_connecting_only_connect_is_on(self):
         on = self.enabled()
@@ -244,7 +245,8 @@ class CapturePageTest(unittest.TestCase):
         r = self.page.viewer.view_rect()
         self.assertAlmostEqual(r.width() / r.height(), 1.5, places=2)
         grab = self.page.viewer.grab().toImage()
-        self.assertEqual(QColor(grab.pixel(int(r.center().x()), int(r.center().y()))).name(), "#336699")
+        quarter = r.left() + r.width() / 4               # clear of the overlay's centre line
+        self.assertEqual(QColor(grab.pixel(int(quarter), int(r.center().y()))).name(), "#336699")
         self.page.show_camera(None)
         self.assertIsNone(self.page.viewer.image)
 

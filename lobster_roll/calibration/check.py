@@ -53,6 +53,7 @@ __all__ = [
     "CheckResult",
     "Handover",
     "frame_offset_mm",
+    "frame_px_per_mm",
     "handover_advances",
     "min_strip_mm",
 ]
@@ -80,6 +81,30 @@ def frame_offset_mm(image: Any, frame_mm: float, near_mm: float = 0.0) -> float 
 
     None when there is no whole frame in the picture: an empty gate, a leader, or a frame cut off at the
     picture's edge."""
+    found_runs = _frame_runs(image, frame_mm)
+    if found_runs is None:
+        return None
+    runs, w, px_per_mm = found_runs
+    found = []
+    for lo, hi in runs:
+        if (hi - lo) < 0.8 * frame_mm * px_per_mm:              # a sliver of picture, not a frame
+            continue
+        found.append(((lo + hi) / 2 - w / 2) / px_per_mm)
+    if not found:
+        return None
+    return min(found, key=lambda mm: abs(mm - near_mm))
+
+
+def frame_px_per_mm(image: Any, frame_mm: float) -> float | None:
+    """The live view's scale as the finder reads it: pixels per mm of film, from the widest whole frame in
+    the picture (`frame_mm` long). None when there is no whole frame in it."""
+    found = _frame_runs(image, frame_mm)
+    return found[2] if found is not None else None
+
+
+def _frame_runs(image: Any, frame_mm: float) -> tuple[list[tuple[int, int]], int, float] | None:
+    """The runs of columns with picture in them that lie wholly inside the picture, its width and the
+    scale (px per mm) from the widest run; None with no image or no whole run."""
     a = grey(image, None)
     if a is None or frame_mm <= 0:
         return None
@@ -92,15 +117,7 @@ def frame_offset_mm(image: Any, frame_mm: float, near_mm: float = 0.0) -> float 
     runs = [(int(lo), int(hi)) for lo, hi in zip(edges[::2], edges[1::2]) if lo > 0 and hi < w]
     if not runs:
         return None
-    px_per_mm = max(hi - lo for lo, hi in runs) / frame_mm       # the widest whole run is a whole frame
-    found = []
-    for lo, hi in runs:
-        if (hi - lo) < 0.8 * frame_mm * px_per_mm:              # a sliver of picture, not a frame
-            continue
-        found.append(((lo + hi) / 2 - w / 2) / px_per_mm)
-    if not found:
-        return None
-    return min(found, key=lambda mm: abs(mm - near_mm))
+    return runs, w, max(hi - lo for lo, hi in runs) / frame_mm   # the widest whole run is a whole frame
 
 
 # --- The hand-over ----------------------------------------------------------------------------------

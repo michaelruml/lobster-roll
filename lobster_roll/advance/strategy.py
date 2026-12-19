@@ -109,6 +109,7 @@ class Preset:
     pitch_mm: float
     frames_per_strip: int       # decision D11
     label: str                  # STANDARD or TYPICAL
+    frame_mm: tuple[float, float] = (36.0, 24.0)   # one frame's image (along the film, across it)
 
     @property
     def strip_mm(self) -> float:
@@ -119,15 +120,17 @@ class Preset:
 #: The formats, in the order the Settings page lists them. Pitches: LH-AIO §7 (35 mm standard, each
 #: 120 value the middle of its estimated range). Strips: 35 mm 6 frames, 228 mm (standard); 6×4.5 4,
 #: about 188 mm; 6×6 3, about 189 mm; 6×7 2, about 154 mm; 6×9 2, about 184 mm (all estimated). Every
-#: 120 default is under 215 mm and needs a leader (strip.leader_needed_mm).
+#: 120 default is under 215 mm and needs a leader (strip.leader_needed_mm). Frames: 35 mm 36 × 24 mm; the
+#: 120 images 41.5, 56, 70 and 84 mm along the film, 56 mm across (est.), as the simulated camera draws them.
+# FILM-NUMBER: reviewed by LH-AIO 2026-12-17 (fact sheet §7; 120 image sizes est.)
 PRESETS: dict[str, Preset] = {
     p.name: p
     for p in (
-        Preset("35 mm", "35", "35", 38.0, 6, STANDARD),
-        Preset("120 6×4.5", "120-645", "120", 47.0, 4, TYPICAL),
-        Preset("120 6×6", "120-66", "120", 63.0, 3, TYPICAL),
-        Preset("120 6×7", "120-67", "120", 77.0, 2, TYPICAL),
-        Preset("120 6×9", "120-69", "120", 92.0, 2, TYPICAL),
+        Preset("35 mm", "35", "35", 38.0, 6, STANDARD, (36.0, 24.0)),
+        Preset("120 6×4.5", "120-645", "120", 47.0, 4, TYPICAL, (41.5, 56.0)),
+        Preset("120 6×6", "120-66", "120", 63.0, 3, TYPICAL, (56.0, 56.0)),
+        Preset("120 6×7", "120-67", "120", 77.0, 2, TYPICAL, (70.0, 56.0)),
+        Preset("120 6×9", "120-69", "120", 92.0, 2, TYPICAL, (84.0, 56.0)),
     )
 }
 DEFAULT_PRESET = "35 mm"

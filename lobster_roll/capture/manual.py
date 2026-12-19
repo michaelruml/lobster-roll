@@ -16,7 +16,8 @@ opens no device.
 
 Set Up Robolobster… opens the set-up dialog (`lobster_roll.calibration.page`) on the same client and the
 camera worker's live view; its Advanced… link closes it and opens the measuring Calibration dialog, the
-only way to that one. Check Calibration… opens the check dialog (`check_page`) on the client and live
+only way to that one. What the set-up measured of the live view (the film across it, `view_mm`) is kept
+per camera model and scales the live view's overlay, with the chosen format's frame (`update_overlay`). Check Calibration… opens the check dialog (`check_page`) on the client and live
 view. Each runs its own moves while it is open and window-modal.
 
 The words follow the page's rule: the film moves, never a motor; tension is not a control.
@@ -82,7 +83,9 @@ __all__ = [
     "manual_dir",
     "next_stem",
     "set_manual_dir",
+    "set_view_mm",
     "short_path",
+    "view_mm",
 ]
 
 log = logging.getLogger("lobster_roll.capture.manual")
@@ -91,6 +94,7 @@ log = logging.getLogger("lobster_roll.capture.manual")
 DeviceFactory = Callable[..., RobolobsterClient]
 
 MANUAL_DIR_KEY = "capture/manual_dir"     # where Capture Frame saves single frames ("" or unset: the default)
+VIEW_KEY = "capture/view_mm"              # + "/<camera model>": the film across live view, measured by the set-up
 DEFAULT_PITCH_MM = PRESETS[DEFAULT_PRESET].pitch_mm     # 38 mm: 35 mm film, the standard pitch
 STEM = "frame-"                           # single frames are frame-0001, frame-0002, ...
 DIGITS = 4
@@ -117,6 +121,28 @@ def manual_dir() -> Path:
 def set_manual_dir(path: Path | str | None) -> None:
     """Choose the Manual folder; None goes back to the default."""
     prefs.settings().setValue(MANUAL_DIR_KEY, "" if path is None else str(path))
+
+
+def _view_key(model: str) -> str:
+    return f"{VIEW_KEY}/{model.replace('/', '_')}"
+
+
+def view_mm(model: str | None) -> float | None:
+    """The film across this camera's live view in mm, as Set Up Robolobster… measured it; None when it
+    has not run with this camera."""
+    if not model:
+        return None
+    try:
+        value = prefs.settings().value(_view_key(model), None)
+        mm = float(str(value)) if value is not None else None
+    except Exception as e:  # noqa: BLE001 — a broken store only loses the overlay's measured scale
+        log.warning("could not read the live view's scale for %s: %s", model, e)
+        return None
+    return mm if mm is not None and mm > 0 else None
+
+
+def set_view_mm(model: str, mm: float) -> None:
+    prefs.settings().setValue(_view_key(model), float(mm))
 
 
 def advance_pitch_mm() -> float:
@@ -254,7 +280,9 @@ class ManualMode(QObject):
         page.check_calibration_requested.connect(self.check_calibration)
         page.simulator_requested.connect(self.show_simulator)
         page.diagnostics_requested.connect(self.copy_diagnostics)
+        page.activated.connect(self.update_overlay)    # the format may have changed in Settings
         page.set_diagnostics_available(True)
+        self.update_overlay()
 
         self._connected.connect(self._on_connected)
         self._connect_failed.connect(self._on_connect_failed)
@@ -556,6 +584,7 @@ class ManualMode(QObject):
 
         dlg = SetUpDialog(self.main_window, client, self.camera if self.camera_open else None)
         dlg.saved.connect(self._on_calibrated)
+        dlg.saved.connect(lambda _block, d=dlg: self._remember_view(d))
         dlg.advanced.connect(self._advanced_later)
         dlg.finished.connect(self._on_calibration_closed)
         self.calibration = dlg
@@ -605,6 +634,20 @@ class ManualMode(QObject):
         self.page.show_calibrated(True)
         self.page.say(f"Calibration saved. The {DEVICE_NAME} now moves the film by it.")
 
+    def _remember_view(self, dlg) -> None:
+        """The set-up was saved: keep what it measured of live view for this camera, for the overlay."""
+        result = dlg.setup.result if dlg.setup is not None else None
+        model = self.camera_info.model if self.camera_info is not None and self.camera_open else None
+        if result is not None and result.view_mm and model:
+            set_view_mm(model, result.view_mm)
+        self.update_overlay()
+
+    def update_overlay(self) -> None:
+        """The live view's overlay: the frame of the format chosen in Settings, at the scale the set-up
+        measured with this camera (else the frame finder's)."""
+        model = self.camera_info.model if self.camera_info is not None and self.camera_open else None
+        self.page.show_overlay(PRESETS[selected_preset()].frame_mm, view_mm(model))
+
     def _on_calibration_closed(self, _result: int) -> None:
         dlg, self.calibration = self.calibration, None
         if dlg is not None:
@@ -635,6 +678,7 @@ class ManualMode(QObject):
         self.camera_open = True
         self.camera_info = info
         self.page.show_camera(info.model)
+        self.update_overlay()
         if info.can(Capability.LIVE_VIEW) and self.camera is not None:
             self.camera.start_live_view()
         client = self.client

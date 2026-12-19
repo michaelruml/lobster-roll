@@ -132,6 +132,9 @@ class AutoSetupTest(unittest.TestCase):
         self.assertAlmostEqual(rig.film.mm_per_step[0] / r.block.mm_per_step[0], 1.0, delta=TRIM,
                                msg="the perforations set the absolute scale")
         self.assertAlmostEqual(r.film_per_mm, 1.02, delta=TRIM)
+        assert r.view_mm is not None
+        self.assertAlmostEqual(r.view_mm, rig.cam.view_mm[0], delta=0.002 * rig.cam.view_mm[0],
+                               msg="the film across live view, for the overlay")
         self.assertIn("the two rollers agree to 3.9 %", r.summary)  # 0.98 / 1.02
         self.assertIn("gear play 0.7 mm", r.summary)
         self.assertIn("perforations", r.summary)
@@ -163,6 +166,8 @@ class AutoSetupTest(unittest.TestCase):
         assert r is not None
         self.assertIsNone(r.film_per_mm)
         self.assertEqual(r.block.mm_per_step, CalibBlock.estimate().mm_per_step, "kept: nothing measured it")
+        assert r.view_mm is not None                   # in mm asked: the first roller runs 2 % fast
+        self.assertAlmostEqual(r.view_mm, rig.cam.view_mm[0] / 1.02, delta=0.002 * rig.cam.view_mm[0])
         self.assertNotIn("perforations", r.summary)
 
     def test_a_cropped_view_and_film_not_centred(self):

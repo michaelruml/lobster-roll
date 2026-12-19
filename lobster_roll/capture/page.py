@@ -22,7 +22,8 @@ The page's keys are page-local `QShortcut`s in `shortcuts`, on only while the Ca
 DumbConvert's own keys (← → Space Return…) are off there: set_tab enables them on Convert and Exif only.
 ← → move the film 1 mm, Shift 10 mm, Alt about 0.02 mm (`FINE_JOG_MM`), Space advances one frame, Esc
 stops. Return captures a frame, except while the job asks for a frame to be centred (`CENTRING_PROMPTS`):
-then it confirms, as Continue does. C asks to re-centre (`roll_recentre`), only while a scan runs.
+then it confirms, as Continue does. C asks to re-centre (`roll_recentre`), only while a scan runs, as the
+Roll scan panel's Re-centre button does.
 
 **The overlay.** Over the live view, a centre line across the film and the outline of one frame of the
 chosen format (`show_overlay`), drawn to the film the view shows across its width: measured by Set Up
@@ -81,9 +82,9 @@ FINE_JOGS = (
     ("Alt+Left", -FINE_JOG_MM, "jogBack1"),
     ("Alt+Right", FINE_JOG_MM, "jogForward1"),
 )
-RECENTRE_KEY = "C"                       # during a scan: stop after this frame and centre it again
+RECENTRE_KEY = "C"                       # during a scan: the next frame waits to be centred again
 #: The job's questions answered by centring the frame on the lines: Return confirms them, as Continue does.
-CENTRING_PROMPTS = (PromptKind.POSITION, PromptKind.TEACH)
+CENTRING_PROMPTS = (PromptKind.POSITION, PromptKind.TEACH, PromptKind.RECENTRE)
 #: The scan's states in which C asks to re-centre: running, past the questions asked before the film moves.
 RECENTRE_STATES = (State.LOAD, State.SETTLE, State.CAPTURE, State.SAVED, State.ADVANCE)
 
@@ -415,7 +416,7 @@ class CapturePage(QWidget):
     roll_continue = Signal(object)        # Continue on the job's question: the leader used (mm), or None
     roll_cancel = Signal()                # Cancel on a question asked before the film moved
     roll_teach_again = Signal()           # Teach Again: frame 1 offers a remembered spacing, teach it anyway
-    roll_recentre = Signal()              # C during a scan: stop after this frame and centre it again
+    roll_recentre = Signal()              # Re-centre (or C) during a scan: the next frame waits to be centred
     roll_convert = Signal()               # Convert the N frames scanned, after Stop
     roll_frames_set = Signal(int)         # the roll's frame count was changed
     roll_per_strip_set = Signal(int)      # frames per strip was changed
@@ -697,7 +698,16 @@ class CapturePage(QWidget):
                                        "frame, move the film back and use Capture Frame")
         row = QHBoxLayout()
         row.setSpacing(6)
-        for b in (self.pause_roll_btn, self.stop_roll_btn, self.retake_btn):
+        for b in (self.pause_roll_btn, self.stop_roll_btn):
+            b.setMinimumWidth(0)
+            row.addWidget(b, 1)
+        lay.addLayout(row)
+        self.recentre_btn = self._button("Re-centre", self.roll_recentre, "recentre",
+                                         f"Let the next frame wait to be centred on the lines before it is "
+                                         f"scanned; the frames after it follow ({RECENTRE_KEY})")
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        for b in (self.retake_btn, self.recentre_btn):
             b.setMinimumWidth(0)
             row.addWidget(b, 1)
         lay.addLayout(row)
@@ -978,8 +988,8 @@ class CapturePage(QWidget):
             offer = teach and prompt.saved_pitch_mm is not None
             self.continue_btn.setText(f"Use Saved Spacing ({prompt.saved_pitch_mm:.1f} mm)" if offer else "Continue")
             self.continue_btn.setToolTip("Scan the roll at the spacing saved for this camera and format (Return)"
-                                         if offer else "The frame is centred: scan it (Return)" if teach
-                                         else CONTINUE_TIP)
+                                         if offer else "The frame is centred: scan it (Return)"
+                                         if teach or prompt.kind == PromptKind.RECENTRE else CONTINUE_TIP)
             self.teach_again_btn.setVisible(offer)
             self.remember_spacing.setVisible(teach and prompt.remember)
         self._update_buttons()
@@ -1053,6 +1063,7 @@ class CapturePage(QWidget):
         self.pause_roll_btn.setEnabled((held and self.roll_prompt is None) or (busy and state != State.ARM))
         self.stop_roll_btn.setEnabled(not idle)
         self.retake_btn.setEnabled(state in (State.SETTLE, State.CAPTURE, State.SAVED, State.PAUSE))
+        self.recentre_btn.setEnabled(self.recentre_allowed)
         self.continue_btn.setEnabled(self.roll_prompt is not None and not self.moving)
         self.teach_again_btn.setEnabled(self.continue_btn.isEnabled())
         self.viewer.set_centring(self.centring)

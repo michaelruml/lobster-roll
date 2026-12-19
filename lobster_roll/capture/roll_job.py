@@ -4,7 +4,7 @@
     job = RollJob(spec, device=lambda: manual.client, camera=lambda: manual.camera)
     job.prompt.connect(panel.ask)          # a Prompt: the panel shows it, Continue calls job.answer()
     job.start()                            # ARM -> LOAD -> TEACH -> per frame SETTLE, CAPTURE, SAVED, ADVANCE -> DONE
-    job.pause(); job.resume(); job.stop(); job.retake(); job.teach_again()
+    job.pause(); job.resume(); job.stop(); job.retake(); job.teach_again(); job.recentre()
 
 States (`State`), each entered only from a slot that reacts to a signal: the device thread's result, the
 camera worker's `captured` / `error` / `controls_changed`, the user's answer to a prompt, or a button.
@@ -15,7 +15,8 @@ Nothing blocks the GUI thread and nothing polls.
   O-ring, Insert and adapter check, asks for the leader when the strips need one (and warns when the
   hand-over has little margin), takes one test still into `liveview/` and aborts with `NotRaw` if it is
   not a RAW, before the film has moved at all; reads the exposure and sets it once (it is read back
-  before every shot), and `zero`s the Robolobster. Capture to the camera's memory is set by the camera
+  before every shot), `zero`s the Robolobster and reads how its rollers are set up (`calib`'s trim,
+  `lead_pct`, `pretension_mm`: see "The second roller"). Capture to the camera's memory is set by the camera
   backend itself when it opens (NegPy's guard, kept in `gphoto_backend`).
 - `LOAD`: asks for the next strip ("Load the next strip, then click Continue."); the user feeds it in
   leader first. The first move brings frame 1 to the gate: the way from the loading point to the gate
@@ -39,6 +40,25 @@ Nothing blocks the GUI thread and nothing polls.
   land where asked. A frame confirmed without being moved is taken to stand where it was expected (the
   shortfall is added back), so Return pressed at once teaches nothing wrong. A fault loses the position
   the next spacing is measured from; the frame confirmed after it (the position question) starts afresh.
+- `RECENTRE`: Re-centre (or C) during a scan asks the user to centre a frame again before it is scanned:
+  the next frame to arrive (the one settling, if it has not been scanned yet), which then stops
+  `TEACH_SHORT` short like a frame to teach when its move has not started. Return reads the position and
+  scans it where the user left it. The correction feeds a running spacing: the travel commanded from the
+  last frame centred (taught or re-centred) to this one, per frame, goes into `travels_mm`; the spacing
+  moved by is the median of the last `RUNNING_TRAVELS`, leaving out any more than `OUTLIER_MM` from their
+  median. A re-centre whose travel is that far off the spacing so far is not used (the frame is still
+  scanned where it was centred, and the next re-centre measures from the frame before it).
+- The second roller. Frames are spaced in the first roller's mm: the spacing is taught while the first
+  roller carries the film. Once a strip's tail has left the first roller (`NIP_SPACING_MM` / 2 behind
+  the gate), the second carries it alone, and the job asks it for the film's travel divided by its scale
+  (`second_scale`): how far it moves the film per mm asked, over the first. When Set Up Robolobster
+  measured the trim (the device's `calib` trim is not 1.0), the device already turns the second roller by
+  it, so the scale left is the second roller's lead and its pre-tension at the start of each move
+  (`1 + lead_pct / 100 + pretension_mm / spacing`). When the trim was never measured, a roll of cut strips
+  asks once ("Centre this frame, then press Return. The film has moved to the second roller."), at the
+  first frame the second roller alone has carried `HANDOVER_LEVER_MM` towards, and learns the scale from
+  that re-centre: the film it should have carried over the mm asked of it. The roll keeps it in
+  `.roll.json` for its later strips. While both rollers hold the film it is taken to follow the first.
 - per frame: `SETTLE` (`settle_s`, 0.5-1 s, on the device clock; the exposure is read back; with live
   view on, `FRESH_LIVE_FRAMES` frames taken after the film stopped arrive, and after a move the
   "image did not move" check (`motion_check`) and the strategy look at them) -> `CAPTURE` -> `SAVED`
@@ -74,6 +94,7 @@ import logging
 import os
 import re
 import shutil
+import statistics
 import threading
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
@@ -87,6 +108,7 @@ from lobster_roll import DEVICE_NAME, prefs
 from lobster_roll.advance import motion_check
 from lobster_roll.advance import strategy as s
 from lobster_roll.advance.strip import (
+    NIP_SPACING_MM,
     StripCheck,
     check_strip,
     eject_move_mm,
@@ -94,6 +116,7 @@ from lobster_roll.advance.strip import (
     load_move_mm,
     strip_length_mm,
 )
+from lobster_roll.calibration.calib_block import CalibBlock, CalibBlockError
 from lobster_roll.device import protocol as p
 from lobster_roll.device.client import (
     DeviceCommandError,
@@ -110,6 +133,7 @@ __all__ = [
     "DEFAULT_FRAMES",
     "DEFAULT_SETTLE_S",
     "FRESH_LIVE_FRAMES",
+    "HANDOVER_TEXT",
     "LOCKED_CONTROLS",
     "ROLL_DIR_KEY",
     "ROLL_ACTIVE_KEY",
@@ -130,6 +154,7 @@ __all__ = [
     "learned_text",
     "load_state",
     "next_roll_name",
+    "recentre_text",
     "resumable_text",
     "roll_dir",
     "roll_folder_name",
@@ -162,6 +187,11 @@ TEACH_MAX_CHANGE = 0.2                   # est.: a learned spacing further than 
 # est.: a frame to teach stops this much of its move short, more than the rollers' error (2 %) and a camera's
 # spacing (3 %) put it off, so it is always centred coming forward
 TEACH_SHORT = 0.05
+RUNNING_TRAVELS = 5                      # est.: the running spacing is the median of this many frame-to-frame travels
+OUTLIER_MM = 3.0                         # est.: a travel further than this from their median is left out
+HANDOVER_LEVER_MM = 30.0                 # est.: film the second roller alone carries before the hand-over question
+SECOND_MAX_CHANGE = 0.1                  # est.: a second roller's scale further than this from the expected is a mistake
+ROLLER_X = NIP_SPACING_MM / 2            # each roller's distance from the gate centre: 101.5 mm
 
 SHORT_STRIP_WARNING = "Short strip: the hand-over between the rollers has little margin."
 TOO_SHORT = "This strip is too short to cross between the rollers."
@@ -172,6 +202,7 @@ UNVERIFIED = (f"This {DEVICE_NAME} has not been set up yet, so it cannot scan a 
 NOT_RAW = ("The camera sent a JPEG or another non-RAW file. Set its image quality to RAW only "
            "(not RAW + JPEG), then try again.")
 NO_END_YET = "Without film sensors the end of the film is not found yet, so the scan stops after {n} frames."
+HANDOVER_TEXT = "Centre this frame, then press Return. The film has moved to the second roller."
 
 
 class State(StrEnum):
@@ -179,6 +210,7 @@ class State(StrEnum):
     ARM = "ARM"
     LOAD = "LOAD"
     TEACH = "TEACH"          # a frame waits to be centred, to learn the frame spacing
+    RECENTRE = "RECENTRE"    # a frame waits to be centred again (Re-centre, or the hand-over)
     SETTLE = "SETTLE"
     CAPTURE = "CAPTURE"
     SAVED = "SAVED"
@@ -189,7 +221,8 @@ class State(StrEnum):
     FAULT = "FAULT"
 
 
-RUNNING = (State.ARM, State.LOAD, State.TEACH, State.SETTLE, State.CAPTURE, State.SAVED, State.ADVANCE)
+RUNNING = (State.ARM, State.LOAD, State.TEACH, State.RECENTRE, State.SETTLE, State.CAPTURE, State.SAVED,
+           State.ADVANCE)
 ENDED = (State.DONE, State.STOPPED)
 
 
@@ -199,6 +232,7 @@ class PromptKind(StrEnum):
     LOAD = "load"               # load the next strip
     POSITION = "position"       # after a fault or a restart: is this frame centred in the gate?
     TEACH = "teach"             # centre this frame on the lines: the frame spacing is learned from it
+    RECENTRE = "recentre"       # centre this frame again (Re-centre, or once at the hand-over): the spacing follows
 
 
 @dataclass(frozen=True)
@@ -295,6 +329,10 @@ def learned_text(pitch_mm: float) -> str:
     return f"Frame spacing learned: {pitch_mm:.1f} mm."
 
 
+def recentre_text(frame: int) -> str:
+    return f"Centre frame {frame}, then press Return."
+
+
 def teach_text(frame: int) -> str:
     """What a TEACH prompt asks: the keys are named for the first frame only."""
     if frame == 1:
@@ -378,6 +416,12 @@ class RollState:
     taught_mm: list[float] = field(default_factory=list)  # the travel between consecutive centred frames
     teach_frame: int = 0                                 # the last frame centred while teaching
     teach_pos_mm: float | None = None                    # the device's position there (None: not known)
+    travels_mm: list[float] = field(default_factory=list)  # per frame, between frames centred: the running spacing
+    trim_measured: bool = False                          # the device's calib holds a measured trim
+    lead_pct: float = 0.0                                # the device's lead_pct and pretension_mm (SPEC §8)
+    pretension_mm: float = 0.0
+    second_scale: float | None = None                    # learned at the hand-over (None: not learned)
+    handover_asked: bool = False                         # the hand-over question was asked on this roll
     version: int = STATE_VERSION
     updated: str = ""
 
@@ -522,6 +566,12 @@ class RollJob(QObject):
         self._mark_then: Callable[[float | None], None] | None = None   # what reads the position asked for
         self._short_mm = 0.0              # how far short of the expected frame the last move stopped on purpose
         self._landed_pos: float | None = None   # the device's position where that move ended
+        self._recentre_requested = False  # Re-centre (C): centre the next frame to arrive
+        self._recentre_at = 0             # the frame to be centred again when it has settled (0: none)
+        self._handover_at = 0             # ... and the hand-over question asked there
+        self._anchor: int | None = None   # the last frame the user centred on this strip (None: none since load)
+        self._since = [0.0, 0.0]          # mm asked since then: while the first roller carried the film, the second
+        self._plan = (0.0, 0.0)           # the move under way, split the same way
 
         self._device_result.connect(self._on_device_result)
 
@@ -540,6 +590,14 @@ class RollJob(QObject):
         """The frame spacing the job moves by: the learned (or remembered) one, else the spec's."""
         override = self.roll.pitch_override_mm
         return self.spec.pitch_mm if override is None else override
+
+    @property
+    def second_scale(self) -> float:
+        """How far the second roller alone moves the film per mm asked, over how far the first does: the
+        one learned at the hand-over, else the lead and pre-tension the device gives it (see the module doc)."""
+        if self.roll.second_scale is not None:
+            return self.roll.second_scale
+        return 1.0 + self.roll.lead_pct / 100.0 + self.roll.pretension_mm / self.pitch_mm
 
     @classmethod
     def restore(cls, folder: Path, **kwargs) -> RollJob:
@@ -609,6 +667,8 @@ class RollJob(QObject):
                 self._mark(lambda pos: self._use_saved(saved, pos))
             else:
                 self._mark(self._after_teach)
+        elif prompt.kind == PromptKind.RECENTRE:
+            self._mark(self._after_recentre, State.RECENTRE)
 
     def teach_again(self) -> None:
         """Teach Again, on frame 1's offer of a remembered spacing: centred, and taught like the others."""
@@ -617,6 +677,19 @@ class RollJob(QObject):
             return
         self.pending_prompt = None
         self._mark(self._after_teach)
+
+    def recentre(self) -> bool:
+        """Re-centre (C): the next frame to arrive waits to be centred before it is scanned (the frame in
+        the gate, if it has not been scanned yet). False when no scan is running or a question is open."""
+        if self.state not in RUNNING or self.state == State.ARM or self.pending_prompt is not None:
+            return False
+        k = self.roll.gate_frame
+        if self.state == State.SETTLE and k > self.frames_saved:
+            self._say(f"Frame {k} will wait to be centred.")
+        else:
+            self._say("The next frame will wait to be centred.")
+        self._recentre_requested = True
+        return True
 
     def cancel(self) -> None:
         """The prompt was dismissed: at ARM nothing has moved, so the job ends there; later it stops."""
@@ -770,7 +843,24 @@ class RollJob(QObject):
                     self._camera.set_control(name, c.value)
         self.roll.exposure = locked
         self._save()
-        self._run("zero", lambda c: c.zero())
+        self._run("zero", lambda c: (c.zero(), self._rollers(c))[1])
+
+    @staticmethod
+    def _rollers(client: RobolobsterClient) -> tuple[bool, float, float]:
+        """On the device thread: whether its calib holds a measured trim, its lead_pct and pretension_mm.
+        A device that does not say is taken as never set up, with no lead."""
+        try:
+            calib = str(client.get_config("calib"))
+            lead = float(str(client.get_config("lead_pct")))
+            pretension = float(str(client.get_config("pretension_mm")))
+        except (DeviceCommandError, TypeError, ValueError) as e:
+            log.info("could not read how the rollers are set up: %s", e)
+            return False, 0.0, 0.0
+        try:
+            trim = CalibBlock.decode(calib).trim
+        except CalibBlockError:
+            trim = 1.0
+        return abs(trim - 1.0) > 1e-9, lead, pretension
 
     # --- LOAD and the frames ----------------------------------------------------------------------
 
@@ -801,6 +891,7 @@ class RollJob(QObject):
         self._strip_leader = leader
         self.roll.teach_pos_mm = None         # the strip is zeroed again: positions before mean nothing
         self._say("Bringing the first frame to the gate…")
+        self._centre_next(self.roll.next_frame)
         move = self._short(self.roll.next_frame, load_move_mm(leader, self.pitch_mm))
         self._moving_to(self.roll.next_frame, move)
         self._run("load", lambda c: (c.zero(), self._move(c, move))[1], moving=True)
@@ -834,10 +925,17 @@ class RollJob(QObject):
         if self._after_move and not self._check_move():
             return
         self._after_move = False
-        if self._to_teach(self.roll.gate_frame):
+        k = self.roll.gate_frame
+        if self._to_teach(k):
+            self._recentre_requested, self._recentre_at, self._handover_at = False, 0, 0   # it is centred anyway
             self._ask_teach()
             return
-        self._capture(self.roll.gate_frame)
+        if self._recentre_requested and k > self.frames_saved:
+            self._recentre_requested, self._recentre_at = False, k
+        if k in (self._recentre_at, self._handover_at):
+            self._ask_recentre()
+            return
+        self._capture(k)
 
     def _live_wanted(self) -> bool:
         """Live view is on and has not sent `FRESH_LIVE_FRAMES` frames since the film stopped: wait for
@@ -885,6 +983,7 @@ class RollJob(QObject):
                 mm = c.offset_mm
                 self._enter(State.ADVANCE)
                 self._moving_to(self.roll.gate_frame, mm)
+                self._plan = (0.0, mm) if self._on_second(self.roll.gate_frame) else (mm, 0.0)
                 self._run("advance", lambda cl, mm=mm: self._move(cl, mm), moving=True)
                 return False
             if c.reason and not self._said_detection:
@@ -943,10 +1042,17 @@ class RollJob(QObject):
         self._enter(State.ADVANCE)
         context = s.AdvanceContext(frame=k + 1, frame_in_strip=in_strip + 1, frames_per_strip=frames,
                                    leader_mm=self._strip_leader)
-        mm = self._short(k + 1, self.strategy.next_move_mm(context)) + self._carry_mm
+        first, second = self._split(k + 1, self.strategy.next_move_mm(context))
+        self._centre_next(k + 1, second)
+        mm = self._short(k + 1, first + second) + self._carry_mm
+        parts = [first, second]
+        parts[1 if second > 0 else 0] += mm - first - second    # stopped short, and the last move's rounding
+        if parts[1] < 0:
+            parts = [parts[0] + parts[1], 0.0]
         self._live_before = self._fresh_live()
         self._corrected = False
         self._moving_to(k + 1, mm)
+        self._plan = (parts[0], parts[1])
         self._run("advance", lambda c: self._move(c, mm), moving=True)
 
     # --- Results from the device thread -----------------------------------------------------------
@@ -977,10 +1083,16 @@ class RollJob(QObject):
             if isinstance(result, p.DoneEvent):
                 self._carry_mm = self._requested_mm - result.moved_mm
                 self._landed_pos = result.pos_mm
+                if what == "advance":
+                    self._count(result.moved_mm)
+            if what == "load":                     # the strip is zeroed again: nothing centred on it yet
+                self._anchor, self._since = None, [0.0, 0.0]
         if self._stop_requested:
             self._finish_stopped()
             return
         if what == "zero":                      # ARM's last step
+            if isinstance(result, tuple):
+                self.roll.trim_measured, self.roll.lead_pct, self.roll.pretension_mm = result
             _set_active_roll(self.folder)
             self._load()
         elif what == "load":
@@ -1036,6 +1148,7 @@ class RollJob(QObject):
 
     def _after_position_mark(self, pos: float | None) -> None:
         self._taught(self.roll.gate_frame, pos, measure=False)
+        self._set_anchor(pos)
         self._carry_on_from_position()
 
     def _carry_on_from_position(self) -> None:
@@ -1053,8 +1166,10 @@ class RollJob(QObject):
         return 1 <= k <= self.roll.teach_frames
 
     def _short(self, k: int, mm: float) -> float:
-        """The move `mm` that brings frame k to the gate, stopped `TEACH_SHORT` short while k teaches."""
-        self._short_mm = TEACH_SHORT * mm if self._teaching(k) and self.roll.teach_frame < k and mm > 0 else 0.0
+        """The move `mm` that brings frame k to the gate, stopped `TEACH_SHORT` short when k is to be
+        centred (taught, re-centred or at the hand-over), so the user brings it forward."""
+        centre = (self._teaching(k) and self.roll.teach_frame < k) or k in (self._recentre_at, self._handover_at)
+        self._short_mm = TEACH_SHORT * mm if centre and mm > 0 else 0.0
         return mm - self._short_mm
 
     def _to_teach(self, k: int) -> bool:
@@ -1083,9 +1198,9 @@ class RollJob(QObject):
         self._ask(Prompt(PromptKind.TEACH, teach_text(k), detail, frame=k, saved_pitch_mm=saved,
                          remember=bool(self.spec.camera)))
 
-    def _mark(self, then: Callable[[float | None], None]) -> None:
+    def _mark(self, then: Callable[[float | None], None], state: State = State.TEACH) -> None:
         """Read the device's position (the frame in the gate is centred), then `then(pos_mm)`."""
-        self._enter(State.TEACH)
+        self._enter(state)
         self._mark_then = then
         self._run("mark", lambda c: float(c.status().pos_mm))
 
@@ -1098,6 +1213,7 @@ class RollJob(QObject):
         if untouched and pos is not None:
             pos += self._short_mm          # where the job expected the frame
         self._taught(self.roll.gate_frame, pos)
+        self._set_anchor(pos, untouched)
         self._centred(untouched)
 
     def _use_saved(self, pitch_mm: float, pos: float | None) -> None:
@@ -1105,7 +1221,9 @@ class RollJob(QObject):
         self.roll.teach_frames = 0
         self._set_pitch(pitch_mm)
         self._say(f"Using the saved frame spacing: {pitch_mm:.1f} mm.")
-        self._centred(self._untouched(pos))
+        untouched = self._untouched(pos)
+        self._set_anchor(pos, untouched)
+        self._centred(untouched)
 
     def _centred(self, untouched: bool = False) -> None:
         """The user has centred the frame in the gate: scan it where it stands. Left `untouched`, it still
@@ -1148,6 +1266,7 @@ class RollJob(QObject):
             self._say(text)
             return
         self._set_pitch(pitch)
+        roll.travels_mm = list(roll.taught_mm)    # where the running spacing of Re-centre starts
         if self.remember_spacing and self.spec.camera:
             try:
                 s.set_taught_pitch_mm(self.spec.camera, self.spec.preset, round(pitch, 4))
@@ -1169,6 +1288,161 @@ class RollJob(QObject):
             strategy.pitch_mm = float(pitch_mm)
         else:
             log.info("strategy %r has no pitch to set; it keeps its own", strategy)
+
+    # --- RECENTRE and the second roller ------------------------------------------------------------
+
+    def _centre_next(self, k: int, second: float = 0.0) -> None:
+        """Before the move that brings frame k to the gate (`second`: mm of it asked while the second roller
+        carries the film alone): a Re-centre asked for makes k wait to be centred, and so does the
+        hand-over question when it is due."""
+        if self._to_teach(k):
+            self._recentre_requested = False          # it is centred anyway
+            return
+        if self._recentre_requested:
+            self._recentre_requested, self._recentre_at = False, k
+        if self._handover_due(second):
+            self._handover_at = k
+
+    def _handover_due(self, second: float) -> bool:
+        """The hand-over question is asked once on a roll of cut strips when the trim was never measured,
+        at the first frame the second roller alone has carried `HANDOVER_LEVER_MM` towards."""
+        r = self.roll
+        if r.trim_measured or r.second_scale is not None or r.handover_asked or second <= 0:
+            return False
+        if len(self.spec.strips()) < 2:
+            return False
+        return (self._since[1] + second) * self.second_scale >= HANDOVER_LEVER_MM
+
+    def _ask_recentre(self) -> None:
+        k = self.roll.gate_frame
+        if self._interrupted(self._settle):
+            return
+        self._enter(State.RECENTRE)
+        self._save()
+        if k == self._handover_at:
+            text = HANDOVER_TEXT
+            detail = ("Bring it forward onto the lines. This is asked once on the roll: Set Up Robolobster "
+                      "with a cut strip makes it unnecessary.")
+        else:
+            text, detail = recentre_text(k), "Bring it forward onto the lines. The frames after it follow."
+        self._ask(Prompt(PromptKind.RECENTRE, text, detail, frame=k))
+
+    def _after_recentre(self, pos: float | None) -> None:
+        """The frame in the gate is centred again at device position `pos`: learn from it, then scan it."""
+        k = self.roll.gate_frame
+        handover = k == self._handover_at
+        self._recentre_at = self._handover_at = 0
+        untouched = self._untouched(pos)
+        move_anchor = True
+        if pos is not None and self._landed_pos is not None:
+            jog = self._short_mm if untouched else pos - self._landed_pos
+            self._since[1 if self._on_second(k) else 0] += jog
+            move_anchor = self._learn_second(k) if handover else self._follow(k)
+        if move_anchor:
+            self._set_anchor(pos, untouched)
+        self._centred(untouched)
+
+    def _set_anchor(self, pos: float | None, untouched: bool = False) -> None:
+        """The frame in the gate was centred by the user: the next travel is measured from it. Confirmed
+        `untouched`, it counts as standing where it was expected, `_short_mm` ahead of the film."""
+        k = self.roll.gate_frame
+        if pos is None or k < 1:
+            self._anchor = None
+            return
+        self._anchor = k
+        self._since = [0.0, 0.0]
+        if untouched:
+            self._since[1 if self._on_second(k) else 0] = -self._short_mm
+
+    def _follow(self, k: int) -> bool:
+        """Re-centre at frame k: the travel since the last frame centred, per frame, joins the running
+        spacing. False when it is too far off to be used (the frame before stays the one measured from)."""
+        if self._anchor is None or k <= self._anchor:
+            return True
+        n = k - self._anchor
+        first, second = self._since
+        travel = (first + self.second_scale * second) / n
+        roll = self.roll
+        so_far = statistics.median(roll.travels_mm[-RUNNING_TRAVELS:] or [self.pitch_mm])
+        if abs(travel - so_far) > OUTLIER_MM:
+            text = (f"Frame {k} was centred {abs(travel - so_far) * n:.1f} mm from where the spacing so far "
+                    f"puts it, so the spacing stays {self.pitch_mm:.1f} mm.")
+            self.warning.emit(text)
+            self._say(text)
+            return False
+        if not roll.travels_mm:
+            roll.travels_mm.append(round(self.pitch_mm, 4))
+        roll.travels_mm.extend([round(travel, 4)] * n)
+        del roll.travels_mm[:-RUNNING_TRAVELS]
+        window = roll.travels_mm
+        mid = statistics.median(window)
+        pitch = statistics.median([v for v in window if abs(v - mid) <= OUTLIER_MM])
+        if abs(pitch - self.pitch_mm) >= 0.0005:
+            self._set_pitch(pitch)
+            self._say(f"Frame spacing now {pitch:.1f} mm.")
+        return True
+
+    def _learn_second(self, k: int) -> bool:
+        """The hand-over question at frame k was answered: the film the second roller alone should have
+        carried since the last frame centred, over the mm asked of it, is its scale."""
+        roll = self.roll
+        roll.handover_asked = True
+        if self._anchor is None or k <= self._anchor:
+            log.info("roll %s: nothing centred before the hand-over; the second roller's scale is not learned",
+                     self.spec.name)
+            return True
+        first, second = self._since
+        film = (k - self._anchor) * self.pitch_mm - first
+        if second <= 1.0 or film <= 0:
+            return True
+        scale, expected = film / second, self.second_scale
+        change = scale / expected - 1.0
+        if abs(change) > SECOND_MAX_CHANGE:
+            text = (f"Frame {k} was centred too far from where it was expected to learn from it. The frames "
+                    "after it are spaced as before.")
+            self.warning.emit(text)
+            self._say(text)
+            return True
+        roll.second_scale = round(scale, 6)
+        self._say(f"The second roller moves the film {abs(change) * 100:.1f} % "
+                  f"{'further' if change > 0 else 'less far'} than expected: the frames it carries follow.")
+        self._save()
+        return True
+
+    def _edge_mm(self, in_strip: float) -> float:
+        """The strip's leading edge past the gate centre when its frame `in_strip` is centred."""
+        return self._strip_leader + (in_strip - 0.5) * self.pitch_mm
+
+    def _lets_go_mm(self, frames: int) -> float:
+        """Where the leading edge is when the strip's tail leaves the first roller."""
+        return self._strip_leader + strip_length_mm(frames, self.pitch_mm) - ROLLER_X
+
+    def _on_second(self, k: int) -> bool:
+        """Roll frame k, centred, is carried by the second roller alone."""
+        if not 1 <= k <= self.spec.frames:
+            return False
+        _, i, frames = self.spec.strip_of(k)
+        return self._edge_mm(i) >= self._lets_go_mm(frames) - 1e-6
+
+    def _split(self, k: int, film_mm: float) -> tuple[float, float]:
+        """The advance that brings frame k to the gate, `film_mm` of film in the first roller's mm, as the mm
+        to ask while the first roller carries the film and while the second carries it alone."""
+        _, i, frames = self.spec.strip_of(k)
+        if film_mm <= 0 or i < 2:
+            return film_mm, 0.0
+        first = min(max(self._lets_go_mm(frames) - self._edge_mm(i - 1), 0.0), film_mm)
+        return first, (film_mm - first) / self.second_scale
+
+    def _count(self, moved_mm: float) -> None:
+        """An advance ended having moved `moved_mm`: add it to the mm asked since the last frame centred."""
+        first, second = self._plan
+        if second > 0:
+            second += moved_mm - first - second
+        else:
+            first = moved_mm - second
+        self._since[0] += first
+        self._since[1] += second
+        self._plan = (0.0, 0.0)
 
     def _moving_to(self, frame: int, mm: float) -> None:
         """A move of `mm` starts: until it ends the film's position is unknown (saved as gate_frame 0)."""
@@ -1295,6 +1569,8 @@ class RollJob(QObject):
         self.pending_prompt = None
         self._mark_then = None
         self.roll.teach_pos_mm = None     # where the film stands is checked again before it is trusted
+        self._anchor = None
+        self._recentre_requested, self._recentre_at, self._handover_at = False, 0, 0
         self._enter(State.FAULT)
         self.roll.message = text
         self._save()

@@ -21,6 +21,7 @@ import support
 from lobster_roll import prefs
 from lobster_roll.advance import strategy as s
 from lobster_roll.advance.strip import load_move_mm
+from lobster_roll.calibration.calib_block import CalibBlock
 from lobster_roll.camera.simulated import SimulatedCamera
 from lobster_roll.capture import roll_job as rj
 from lobster_roll.capture.camera_worker import CameraWorker
@@ -98,6 +99,11 @@ class Harness(unittest.TestCase):
         self.next_film = lambda: exact_film()     # what the user feeds in at the next LOAD
         self.leader_answer: float | None = None
         self.hold: set[PromptKind] = set()         # prompts the test answers itself
+
+    def set_up_rollers(self) -> None:
+        """Write the block Set Up Robolobster leaves on rollers that agree (the trim measured, 0.01 % off):
+        a roll of cut strips is then not asked to re-centre at the hand-over (test_recentre.py)."""
+        self.client.set_config("calib", CalibBlock(trim=1.0001).encode())
 
     def open_camera(self, _info):
         return SimulatedCamera(self.sim.film_offset_mm, live_view=False, raw=self.raw)
@@ -210,6 +216,7 @@ class RollJobTest(Harness):
         films = [exact_film(), exact_film()]
         self.sim.film = films[0]
         self.next_film = lambda: films[1]
+        self.set_up_rollers()
         job = self.make_job(frames=12, frames_per_strip=6)
         states = []
         job.state_changed.connect(states.append)

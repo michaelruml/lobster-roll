@@ -51,6 +51,7 @@ class Scan(Harness):
         super().setUp()
         self.films: list = []                       # strips the user feeds in at the second LOAD and later
         self.next_film = lambda: self.films.pop(0)
+        self.set_up_rollers()
 
     def track(self, job: RollJob) -> list[tuple[int, float, str, list[str]]]:
         """(frame, film offset, which section holds it, the truth's segments so far) at each saved frame,

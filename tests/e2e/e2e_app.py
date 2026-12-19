@@ -257,7 +257,8 @@ class App:
                stop: Callable[[], bool] | None = None, timeout_s: float = MOVE_TIMEOUT_S) -> list[Prompt]:
         """Answer the roll's questions with Continue until it reaches one of `until` (or `stop()` is
         true); `handle(prompt)` runs first (load the strip, type the leader, centre the frame). A frame
-        that teaches the spacing (`PromptKind.TEACH`) is centred with the arrows first, as a person does.
+        that teaches the spacing or is to be centred again (`PromptKind.TEACH`, `RECENTRE`) is centred with
+        the arrows first, as a person does.
         Returns the prompts seen. `timeout_s` is per step: the longest a frame, a load or a question may take."""
         seen: list[Prompt] = []
 
@@ -275,8 +276,8 @@ class App:
             seen.append(prompt)
             if handle is not None:
                 handle(prompt)
-            if prompt.kind == PromptKind.TEACH:
-                self.centre_frame(prompt.frame)
+            if prompt.kind in (PromptKind.TEACH, PromptKind.RECENTRE):
+                self.centre_frame(self.job.spec.strip_of(prompt.frame)[1])
                 self.wait(self.prompt_ready, "Continue after the jogs", 10)
             self.click(self.page.continue_btn)
             self.wait(lambda asked=prompt: self.page.roll_prompt is not asked, "the question to go", 10)

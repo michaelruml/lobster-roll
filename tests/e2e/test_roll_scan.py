@@ -14,6 +14,7 @@ from e2e_app import ROLLER_ERROR, App, assert_spacing
 from lobster_roll.advance.strategy import DEFAULT_LEADER_MM, PRESETS
 from lobster_roll.advance.strip import (
     MIN_STRIP_MM,
+    NIP_SPACING_MM,
     UNCUT_FRAMES,
     UNCUT_LEADER_MM,
     load_move_mm,
@@ -68,11 +69,13 @@ def scan_uncut_roll(app: App, fmt: str) -> None:
     first = shots[0].film_offset_mm
     assert first is not None
     assert abs(first - pitch / 2) <= load_move_mm(0.0, pitch) * ROLLER_ERROR, "frame 1 right at the front"
-    # The spacing is taught on the first roller. The last frame is carried by the second roller alone,
-    # whose hidden error differs from the first's (the trim, up to twice the rollers' error uncalibrated),
-    # until the hand-over correction of Re-centre (LOBSTER-ROLL-09B, task 7).
-    assert_spacing(shots[:-1], pitch)
-    assert_spacing(shots[-2:], pitch, 2 * ROLLER_ERROR)
+    # The spacing is taught on the first roller. The last frames are carried by the second roller alone
+    # (the roll's tail has left the first, half the rollers' spacing behind the gate), whose hidden error
+    # differs from the first's (the trim, up to twice the rollers' error uncalibrated): this device was
+    # never set up, and a whole uncut roll is not asked to re-centre at the hand-over.
+    second = next(k for k in range(1, frames + 1) if (k - 0.5) * pitch >= length - NIP_SPACING_MM / 2)
+    assert_spacing(shots[:second - 1], pitch)
+    assert_spacing(shots[second - 2:], pitch, 2 * ROLLER_ERROR)
     # the load, the frame-to-frame advances and the move out: each ended with the device's done
     app.wait(lambda: len(app.done_events()) >= frames + 1, "the device's done for every move", 10)
     assert not [e for e in app.events if isinstance(e, p.StoppedEvent)], "no move was cut short"

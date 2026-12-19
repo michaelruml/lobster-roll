@@ -155,6 +155,8 @@ stateDiagram-v2
   LOAD --> TEACH: the first frames teach the spacing
   ADVANCE --> TEACH: a frame still to teach
   TEACH --> SETTLE: centred, Return, position read
+  ADVANCE --> RECENTRE: Re-centre asked, or the hand-over question
+  RECENTRE --> SETTLE: centred again, Return, position read
   SETTLE --> CAPTURE: 0.5-1 s, exposure read back
   CAPTURE --> SAVED: the RAW is on disk
   SAVED --> ADVANCE
@@ -201,6 +203,24 @@ stateDiagram-v2
   `advance/presets/<format>/taught/<camera model>` (`strategy.taught_pitch_mm`); the next roll's frame 1
   offers it (Use Saved Spacing, or Teach Again). A fault drops the position the next spacing is measured
   from; the frame confirmed after it starts afresh.
+- **Re-centre.** Re-centre (the Roll scan panel's button, or C) sets a request (`RollJob.recentre`): the
+  next frame to arrive (the one settling, if not scanned yet) stops in RECENTRE ("Centre frame 7, then
+  press Return."), short by `TEACH_SHORT` when its move had not started. On Return the job reads the
+  position; the travel asked since the last frame the user centred (taught or re-centred), jogs
+  included, per frame, goes into `travels_mm`, and the spacing moved by is the median of the last
+  `RUNNING_TRAVELS` (5, est.) without those more than `OUTLIER_MM` (3 mm, est.) from their median. A
+  re-centre more than `OUTLIER_MM` off the spacing so far is not used, and the next one is measured from
+  the frame before it.
+- **The second roller.** The spacing is in the first roller's mm. `RollJob` follows the strip's leading
+  edge from the frame positions and asks the part of an advance after the tail has left the first roller
+  (`NIP_SPACING_MM` / 2 behind the gate) divided by `second_scale`, the film the second roller alone
+  moves per mm asked over the first's. ARM reads the device's `calib`, `lead_pct` and `pretension_mm`:
+  a trim other than 1.0 was measured by a set-up, the device turns the second roller by it, and the scale
+  left is `1 + lead_pct/100 + pretension_mm/spacing`. With no measured trim, a roll of several strips asks
+  once (`HANDOVER_TEXT`) at the first frame the second roller alone carried `HANDOVER_LEVER_MM` (30 mm,
+  est.) towards; the scale is the film it should have carried over the mm asked of it, kept in
+  `.roll.json` (`second_scale`). While both rollers hold the film it is taken to follow the first, as the
+  simulator's default does. This is the app's side only: the device's moves and `calib` are unchanged.
 - **Order.** The film moves only after `captured` reports the RAW on disk. Each move is split into
   pieces the device accepts (`max_move_mm`). The device rounds each move to whole steps and reports
   the move it made (`moved_mm`); the job adds what a move fell short by to the next one, so frames do
@@ -232,8 +252,10 @@ stateDiagram-v2
   hand-over, six cut strips and one 36-frame strip, a 6×7 strip with a leader, the strip-length rules,
   a jam, a disconnect, an app restart, a retake, a non-RAW test still, and the hand-off to the real
   window. Each frame's position comes from the film truth, not from the job. Those scan at the
-  distance set; `tests/lr_tests/test_teach.py` teaches it, with `SimulatedPerson` (`centring.py`)
-  centring each frame on the film truth with the jog moves.
+  distance set (on a device set up with its rollers agreeing, so not asked at the hand-over);
+  `tests/lr_tests/test_teach.py` teaches it, and `tests/lr_tests/test_recentre.py` re-centres a drifting
+  roll and answers the hand-over question, with `SimulatedPerson` (`centring.py`) centring each frame on
+  the film truth with the jog moves.
 - **End.** The job stops at the frame count the user set (default 36), or on Stop. With no film
   sensor it cannot find the end of the film; the frame-detection stub says so when it is chosen.
 - **The panel.** `lobster_roll/capture/roll_scan.py` (`RollScan`) runs the Capture page's Roll scan

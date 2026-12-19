@@ -14,7 +14,8 @@ page's own `RollProgress`, never the window's (DumbConvert drives that one). A j
 
 While the job teaches the frame spacing, Continue (or Return) confirms the frame centred, with the page's
 "Remember for this camera and format" box; Teach Again turns down a remembered spacing. The spacing the
-job moves by once taught shows in the summary under the fields.
+job moves by once taught shows in the summary under the fields. Re-centre (or C) during the scan makes
+the next frame wait to be centred the same way; the spacing follows it.
 
 The roll's frame count is saved under `capture/roll_frames` (default 36); frames per strip is the selected
 film format's own setting, shared with Settings › Frame advance.
@@ -123,6 +124,7 @@ class RollScan(QObject):
         page.roll_continue.connect(self.answer)
         page.roll_cancel.connect(self.cancel)
         page.roll_teach_again.connect(self.teach_again)
+        page.roll_recentre.connect(self.recentre)
         page.roll_convert.connect(self.convert_stopped)
         page.roll_frames_set.connect(self._frames_set)
         page.roll_per_strip_set.connect(self._per_strip_set)
@@ -249,6 +251,11 @@ class RollScan(QObject):
         self._remember_choice(job)
         self.page.show_roll_prompt(None)
         job.teach_again()
+
+    def recentre(self) -> None:
+        """Re-centre (or C): the next frame waits to be centred on the lines before it is scanned."""
+        if self.job is not None:
+            self.job.recentre()
 
     def _remember_choice(self, job: RollJob) -> None:
         prompt = job.pending_prompt

@@ -113,8 +113,8 @@ test, or a frame a roll scan missed.
 | Emergency Stop | | Stops the film at once. Click **Reset** to carry on |
 
 The keys work only while the Capture tab shows. When a roll scan asks you to centre a frame,
-<kbd>Return</kbd> confirms it instead of taking a picture, and during a scan <kbd>C</kbd> asks to
-centre the frame again.
+<kbd>Return</kbd> confirms it instead of taking a picture, and during a scan <kbd>C</kbd> (as
+**Re-centre**) asks to centre the next frame ([Re-centre](#re-centre)).
 
 Live view shows a line across the film at the centre of the gate, and the outline of one frame of the
 format chosen in Settings. Centre a frame by moving it until it sits evenly on the line, inside the
@@ -232,6 +232,24 @@ While a scan runs:
   frames scanned** opens them in Convert.
 - **Retake Frame** takes the frame in the gate again before the film moves on. The earlier take goes
   into `superseded/`. For an earlier frame, move the film back and use Capture Frame.
+- **Re-centre** (<kbd>C</kbd>) lets the next frame wait for you to centre it ([below](#re-centre)).
+
+### Re-centre
+
+Frames can creep off the centre along a roll, most of all on 120 cameras whose frame spacing grows
+towards the end of the roll. When you see a frame sitting off the lines, click **Re-centre** or press
+<kbd>C</kbd>. The frame being scanned is finished first; the next one stops a little short and waits:
+"Centre frame 7, then press Return." Bring it forward onto the lines as when teaching, then press
+<kbd>Return</kbd>. It is scanned where you left it, and the frames after it follow: the scan keeps a
+running frame spacing from the frames you centred (the middle value of the last few), and says so
+("Frame spacing now 77.4 mm."). A frame centred far from where the spacing so far puts it (more than
+3 mm) is scanned there but does not change the spacing.
+
+**Cut strips and the second roller.** Partway along each strip the second roller takes the film over.
+If **Set Up Robolobster…** measured both rollers on a cut strip, the scan allows for the difference by
+itself. If not, it asks once on the roll: "Centre this frame, then press Return. The film has moved to
+the second roller." Centre it as above; the frames the second roller carries, on this strip and the
+later ones, follow what you set. A whole uncut roll is not asked.
 
 **When something goes wrong,** the scan pauses and says what happened and what to do: the picture did
 not move after an advance (a jam), the cable came out, the camera's exposure changed. Fix it, then

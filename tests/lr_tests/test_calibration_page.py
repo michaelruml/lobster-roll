@@ -1,4 +1,5 @@
-"""The Calibration dialog (lobster_roll/calibration/page.py), opened with Calibrate… on the Capture page.
+"""The Calibration dialog (lobster_roll/calibration/page.py), the measuring wizard, opened with Advanced… in
+Set Up Robolobster… on the Capture page (the only way to it; that dialog's own tests: test_setup_dialog.py).
 
 Driven end to end on SimRobolobster and the simulated camera behind Manual mode (the harness of
 test_manual_mode.py, real threads on a VirtualClock): the buttons are clicked and the fields typed in as
@@ -13,10 +14,9 @@ import unittest
 from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QLineEdit, QPushButton
 
 from lobster_roll.calibration.calib_block import CalibBlock
-from lobster_roll.calibration.page import SAVE_TEXT, CalibrationDialog, parse_mm
+from lobster_roll.calibration.page import SAVE_TEXT, CalibrationDialog, SetUpDialog, parse_mm
 from lobster_roll.calibration.wizard import StepKey
 from lobster_roll.capture.page import UNCALIBRATED_NOTE
-from lobster_roll.capture.roll_job import State
 from lr_tests.test_manual_mode import Harness, wait_until
 
 FORBIDDEN = re.compile(r"\b(motor|nip)s?\b", re.IGNORECASE)
@@ -32,8 +32,12 @@ class DialogHarness(Harness):
     def open_dialog(self) -> CalibrationDialog:
         if not self.page.connected:
             self.connect()
-        self.assertTrue(self.btn("calibrate").isEnabled())
-        self.btn("calibrate").click()
+        self.assertTrue(self.btn("setUp").isEnabled())
+        self.btn("setUp").click()
+        setup = self.manual.calibration
+        assert isinstance(setup, SetUpDialog)
+        setup.advanced_link.linkActivated.emit("advanced")    # Advanced…: the measuring wizard
+        wait_until(lambda: isinstance(self.manual.calibration, CalibrationDialog), what="the measuring wizard")
         dlg = self.manual.calibration
         assert isinstance(dlg, CalibrationDialog)
         self.assertTrue(dlg.isVisible())
@@ -173,7 +177,7 @@ class CalibrationDialogTest(DialogHarness):
                 texts = self.visible_texts(dlg)
                 _seen, more = self.walk(dlg, 400.0, check=True)
                 texts += more + dlg.texts
-                texts += [self.btn("calibrate").text(), self.btn("calibrate").toolTip(), UNCALIBRATED_NOTE,
+                texts += [self.btn("setUp").text(), self.btn("setUp").toolTip(), UNCALIBRATED_NOTE,
                           self.status_text()]
                 bad = [t for t in texts if FORBIDDEN.search(t)]
                 self.assertEqual(bad, [])
@@ -237,7 +241,7 @@ class CalibrationDialogTest(DialogHarness):
         wait_until(lambda: self.manual.calibration is None, what="the dialog to close")
         self.assertEqual(self.sim.config["calib"], calib_before)
         self.assertFalse(self.sim.calibrated)
-        self.assertTrue(self.btn("calibrate").isEnabled(), "Calibrate… can be opened again")
+        self.assertTrue(self.btn("setUp").isEnabled(), "Set Up Robolobster… can be opened again")
 
     def test_cancel_during_a_move_stops_the_film(self):
         dlg = self.open_dialog()
@@ -279,21 +283,6 @@ class CalibrationDialogTest(DialogHarness):
         self.assertTrue(dlg.cancel_btn.isEnabled())
         dlg.cancel_btn.click()
         self.assertFalse(self.sim.calibrated)
-
-
-class CalibrateButtonTest(DialogHarness):
-
-    def test_calibrate_needs_a_connected_idle_robolobster(self):
-        self.assertFalse(self.btn("calibrate").isEnabled(), "not connected")
-        self.connect()
-        self.assertTrue(self.btn("calibrate").isEnabled())
-        self.page.show_roll(State.SETTLE)
-        self.assertFalse(self.btn("calibrate").isEnabled(), "not while a roll is scanned")
-        self.page.show_roll(State.PAUSE)
-        self.assertFalse(self.btn("calibrate").isEnabled(), "not while a roll waits to resume")
-        self.page.show_roll(State.IDLE)
-        self.page.show_estop(True)
-        self.assertFalse(self.btn("calibrate").isEnabled(), "not while the emergency stop is on")
 
 
 class ParseTest(unittest.TestCase):

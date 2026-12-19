@@ -14,9 +14,10 @@ object; the client's own callbacks (`on_event`, `on_disconnect`, on its reader t
 Nothing starts until the first Connect: a window that never shows the Capture tab runs no thread and
 opens no device.
 
-Calibrate… opens the Calibration dialog (`lobster_roll.calibration.page`) on the same client, Check
-Calibration… the check dialog (`check_page`) on the client and the camera worker's live view; each runs
-its own moves while it is open and window-modal.
+Set Up Robolobster… opens the set-up dialog (`lobster_roll.calibration.page`) on the same client and the
+camera worker's live view; its Advanced… link closes it and opens the measuring Calibration dialog, the
+only way to that one. Check Calibration… opens the check dialog (`check_page`) on the client and live
+view. Each runs its own moves while it is open and window-modal.
 
 The words follow the page's rule: the film moves, never a motor; tension is not a control.
 """
@@ -30,7 +31,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QObject, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
 from PySide6.QtWidgets import QDialog, QFileDialog, QLabel, QPushButton, QWidget
 
 from lobster_roll import DEVICE_NAME, prefs, simulated_camera, simulating
@@ -233,7 +234,7 @@ class ManualMode(QObject):
         self.last_capture: Path | None = None
         self.hello: p.HelloReply | None = None           # the Robolobster's last hello, for Copy Diagnostics
         self.camera_info: CameraInfo | None = None       # the camera last opened, for Copy Diagnostics
-        self.calibration: QDialog | None = None          # the Calibration or Check Calibration dialog while open
+        self.calibration: QDialog | None = None          # the Set Up, Calibration or Check Calibration dialog while open
         self._capture_pending = False                    # Capture Frame asked; a Roll scan's stills are not ours
         self._pitch_on_device: float | None = None
         self._commands: concurrent.futures.ThreadPoolExecutor | None = None
@@ -249,7 +250,7 @@ class ManualMode(QObject):
         page.estop.connect(self.estop)
         page.control_chosen.connect(self.set_control)
         page.open_in_convert.connect(self.open_in_convert)
-        page.calibrate_requested.connect(self.calibrate)
+        page.set_up_requested.connect(self.set_up)
         page.check_calibration_requested.connect(self.check_calibration)
         page.simulator_requested.connect(self.show_simulator)
         page.diagnostics_requested.connect(self.copy_diagnostics)
@@ -544,9 +545,29 @@ class ManualMode(QObject):
 
     # --- Calibration ------------------------------------------------------------------------------
 
+    def set_up(self) -> None:
+        """Set Up Robolobster…: open the set-up dialog on the connected Robolobster and live view
+        (window-modal, so nothing else moves the film while it runs). Without a camera it opens all the
+        same, and says live view is needed."""
+        client = self.client
+        if self.calibration is not None or client is None or not self._can_move() or self.page.capturing:
+            return
+        from lobster_roll.calibration.page import SetUpDialog   # it imports this package's page module
+
+        dlg = SetUpDialog(self.main_window, client, self.camera if self.camera_open else None)
+        dlg.saved.connect(self._on_calibrated)
+        dlg.advanced.connect(self._advanced_later)
+        dlg.finished.connect(self._on_calibration_closed)
+        self.calibration = dlg
+        dlg.open()
+
+    def _advanced_later(self) -> None:
+        """Advanced… in the set-up dialog: the measuring wizard, once that dialog has closed."""
+        QTimer.singleShot(0, self, self.calibrate)
+
     def calibrate(self) -> None:
-        """Calibrate…: open the Calibration dialog on the connected Robolobster (window-modal, so nothing
-        else moves the film while it runs)."""
+        """Set Up Robolobster › Advanced…: open the measuring Calibration dialog on the connected
+        Robolobster (window-modal, so nothing else moves the film while it runs)."""
         client = self.client
         if self.calibration is not None or client is None or not self._can_move() or self.page.capturing:
             return
@@ -560,7 +581,7 @@ class ManualMode(QObject):
 
     def check_calibration(self) -> None:
         """Check Calibration…: advance 5 frames of the strip in the gate and measure the drift in live
-        view (window-modal, like Calibrate…). Needs the camera, for live view."""
+        view (window-modal, like Set Up Robolobster…). Needs the camera, for live view."""
         client = self.client
         camera = self.camera
         if (self.calibration is not None or client is None or camera is None or not self.camera_open

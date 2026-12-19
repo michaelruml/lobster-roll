@@ -5,7 +5,7 @@
     page.set_active(False)              # any other tab: its keys off again
 
 Left, the live view; right, four panels built like DumbConvert's own: Robolobster (the link and its
-state, the Simulated Robolobster badge with a simulator, Calibrate…, Check Calibration…, Copy Diagnostics… and, with a simulator only, Simulator…), Camera (the body and its exposure), Roll scan (name, frames, strips; Start, Pause, Stop, Retake;
+state, the Simulated Robolobster badge with a simulator, Set Up Robolobster…, Check Calibration…, Copy Diagnostics… and, with a simulator only, Simulator…), Camera (the body and its exposure), Roll scan (name, frames, strips; Start, Pause, Stop, Retake;
 the job's questions with a Continue button; its own `RollProgress` under the panel) and Manual (move the
 film, advance one frame, capture one, then open it in Convert).
 
@@ -75,7 +75,7 @@ CONTROL_ROWS = (
 ESTOP_TIP = "Stops the film at once. Reset to carry on."
 ESTOP_NOTE = "Emergency stop is on. Reset to carry on."
 UNVERIFIED_NOTE = f"This {DEVICE_NAME} has not been set up yet. Moves are disabled."
-UNCALIBRATED_NOTE = "Not calibrated yet. Use Calibrate… for accurate frame spacing."
+UNCALIBRATED_NOTE = f"Not calibrated yet. Use Set Up {DEVICE_NAME}… for accurate frame spacing."
 STATUS_MS = 5000                         # how long a status message stays
 
 #: What answered hello when it is not a real Robolobster, for `CapturePage.show_link_kind()`:
@@ -306,7 +306,7 @@ class CapturePage(QWidget):
     reconnect_requested = Signal()        # Reconnect, after the link was lost
     reset_requested = Signal()            # Reset: clear the emergency stop
     diagnostics_requested = Signal()      # Copy Diagnostics…: the logs and versions in a zip (lobster_roll.diagnostics)
-    calibrate_requested = Signal()        # Calibrate…: the calibration dialog (lobster_roll.calibration.page)
+    set_up_requested = Signal()           # Set Up Robolobster…: the automatic set-up (lobster_roll.calibration.page)
     check_calibration_requested = Signal()  # Check Calibration…: five advances measured in live view (check_page)
     simulator_requested = Signal()        # Simulator…: the Simulator window (lobster_roll.sim.window), simulators only
     jog = Signal(float)                   # move the film by mm; negative is back
@@ -443,20 +443,20 @@ class CapturePage(QWidget):
         for b in (self.connect_btn, self.reconnect_btn, self.reset_btn):
             row.addWidget(b, 1)
         lay.addLayout(row)
-        self.calibrate_btn = self._button("Calibrate…", self.calibrate_requested, "calibrate",
-                                          "Measure how far the film really moves, so frames are spaced accurately")
+        self.set_up_btn = self._button(f"Set Up {DEVICE_NAME}…", self.set_up_requested, "setUp",
+                                       "Measure the film's movement in live view, so frames are spaced accurately")
         self.check_calibration_btn = self._button(
             "Check Calibration…", self.check_calibration_requested, "checkCalibration",
             "Advance 5 frames and measure in live view how far the frames drift")
         self.diagnostics_btn = self._button("Copy Diagnostics…", self.diagnostics_requested, "copyDiagnostics",
                                             f"Copy a report on the {DEVICE_NAME} and the camera, to send with a question")
+        lay.addWidget(self.set_up_btn)
         row = QHBoxLayout()
         row.setSpacing(6)
-        for b in (self.calibrate_btn, self.check_calibration_btn):
+        for b in (self.check_calibration_btn, self.diagnostics_btn):
             b.setMinimumWidth(0)
             row.addWidget(b, 1)
         lay.addLayout(row)
-        lay.addWidget(self.diagnostics_btn)
         self.diagnostics_btn.setEnabled(False)          # set_diagnostics_available(): on once Manual mode handles it
         self.simulator_btn = self._button("Simulator…", self.simulator_requested, "showSimulator",
                                           "Load film into the simulator, inject faults and see where the film really is")
@@ -878,9 +878,9 @@ class CapturePage(QWidget):
         self.capture_btn.setEnabled(self.camera_ready and not self.capturing and not self.moving and not busy)
         self.stop_btn.setEnabled(self.connected and not self.estopped)
         self.estop_btn.setEnabled(self.connected)
-        self.calibrate_btn.setEnabled(self.connected and not self.unverified and not self.moving and not self.estopped
-                                      and not self.capturing and self.roll_state in ROLL_IDLE)
-        self.check_calibration_btn.setEnabled(self.calibrate_btn.isEnabled() and self.camera_ready)
+        self.set_up_btn.setEnabled(self.connected and not self.unverified and not self.moving and not self.estopped
+                                   and not self.capturing and self.roll_state in ROLL_IDLE)
+        self.check_calibration_btn.setEnabled(self.set_up_btn.isEnabled() and self.camera_ready)
 
         state = self.roll_state
         idle, held = state in ROLL_IDLE, state in ROLL_HELD

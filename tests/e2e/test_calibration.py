@@ -1,4 +1,5 @@
-"""Scenario 7: Calibrate… through Save to Robolobster, then Check Calibration… measures the drift.
+"""Scenario 7: the measuring wizard (Set Up Robolobster… › Advanced…) through Save to Robolobster, then
+Check Calibration… measures the drift.
 
 The person reads the film where it really is (the rig's truth, as they would read the leading edge
 against the crosshair) for every mark, distance and position the wizard asks for, as
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import QCheckBox, QLineEdit
 from lobster_roll.advance.strategy import PRESETS
 from lobster_roll.calibration.check import ADVANCES
 from lobster_roll.calibration.check_page import CheckCalibrationDialog
-from lobster_roll.calibration.page import SAVE_TEXT, CalibrationDialog
+from lobster_roll.calibration.page import SAVE_TEXT, CalibrationDialog, SetUpDialog
 from lobster_roll.calibration.wizard import StepKey
 
 PRESET = PRESETS["35 mm"]
@@ -47,7 +48,12 @@ def test_calibrate_then_check_calibration(app: App):
     app.rig.load("35 mm")
     app.jog_to(0.0)                              # feed the leading edge to the crosshair
 
-    app.click("calibrate")
+    app.click("setUp")
+    setup = app.manual.calibration
+    assert isinstance(setup, SetUpDialog) and setup.isVisible()
+    app.wait(lambda: setup.setup is not None, "the device's settings")
+    setup.advanced_link.linkActivated.emit("advanced")          # Advanced…: the measuring wizard
+    app.wait(lambda: isinstance(app.manual.calibration, CalibrationDialog), "the measuring wizard")
     dlg = app.manual.calibration
     assert isinstance(dlg, CalibrationDialog) and dlg.isVisible()
     ready(app, dlg)

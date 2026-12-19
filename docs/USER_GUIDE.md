@@ -78,7 +78,7 @@ More, including what each fault does: [SIMULATOR.md](SIMULATOR.md).
 4. Open the **Capture** tab and click **Connect**. The Robolobster answers first ("Connected",
    with its firmware and protocol), then the camera opens and live view starts.
 
-If the Robolobster says "Not calibrated yet. Use Calibrate… for accurate frame spacing.", see
+If the Robolobster says "Not calibrated yet. Use Set Up Robolobster… for accurate frame spacing.", see
 [Calibration](#calibration). The app still works, with estimated spacing.
 
 If the cable comes out, the panel says so and offers **Reconnect**.
@@ -125,9 +125,15 @@ The Robolobster cannot see the film. It only knows how far it has turned its rol
 learn how far the film really moves per turn. A new Robolobster uses an estimate; calibration measures
 the real figure, once, and stores it on the Robolobster itself.
 
-You need a strip of film **at least 228 mm long**, such as a 6-frame strip of 35 mm, and live view on.
+On the Capture page, click **Set Up Robolobster…**. Put film in from the left until a frame is in the
+gate (a strip of at least 6 frames or a whole roll), click **Continue**, and don't touch the film while
+it moves a few millimetres back and forth: live view measures everything. Then click **Save to
+Robolobster**. It needs live view, and an exposed frame in the gate.
 
-1. On the Capture page, click **Calibrate…**.
+**Measuring by hand (Advanced…)** is for bench testing and needs a ruler. You need a strip of film
+**at least 228 mm long**, such as a 6-frame strip of 35 mm, and live view on.
+
+1. On the Capture page, click **Set Up Robolobster…**, then **Advanced…**.
 2. Enter the strip's length. A strip of 400 mm or more also offers **Check with both rollers**, one
    more measurement.
 3. Feed the strip in from the left until its leading edge is at the crosshair, then click **Next**.
@@ -255,7 +261,7 @@ then click **Connect** again.
 then click **Resume**. The Robolobster has no sensors: only the camera can tell that the film stopped.
 
 **Frames creep along the strip.** Run **Check Calibration…**; if the drift is more than you want,
-run **Calibrate…**. For 120, check the Distance in Settings › Frame advance against your camera.
+run **Set Up Robolobster…**. For 120, check the Distance in Settings › Frame advance against your camera.
 
 **"This strip is too short to cross between the rollers."** Splice on a leader: see
 [Short strips and the leader](#short-strips-and-the-leader).

@@ -124,7 +124,7 @@ class CapturePageTest(unittest.TestCase):
         self.assertTrue(self.btn("jogForward1").isEnabled())
         self.assertTrue(self.page.note_label.isVisible())
         self.assertEqual(self.page.note_label.text(), UNCALIBRATED_NOTE)
-        self.assertEqual(UNCALIBRATED_NOTE, "Not calibrated yet. Use Calibrate… for accurate frame spacing.")
+        self.assertEqual(UNCALIBRATED_NOTE, "Not calibrated yet. Use Set Up Robolobster… for accurate frame spacing.")
 
     def test_while_moving_only_stop_and_emergency_stop_are_on(self):
         self.page.show_connected(hello())

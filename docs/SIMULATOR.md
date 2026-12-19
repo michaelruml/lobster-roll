@@ -288,7 +288,9 @@ centre line with the jog keys as a person at the bench does: it reads the neares
 (1 mm) or Alt+arrow (about 0.02 mm), one at a time, looking after each, and always finishes coming
 forward. Its aim is off by a seeded error of at most `sigma_mm` (est. 0.2 mm), and it stops within
 0.05 mm of that aim. `person.centre(read_offset, jog)` does one frame and returns where it left it;
-`person.moves(offset_mm)` lists the presses for film that follows every jog exactly.
+`person.moves(offset_mm)` lists the presses for film that follows every jog exactly. The unit tests
+(`test_teach.py`, `test_recentre.py`) jog with it on the device client; the end-to-end tests press the
+Capture page's real keys with it (`app.person`, below).
 
 Why it backs off and comes forward: a reverse move ends with the device's forward finish, and only the
 section downstream of the motion gets its gear play taken up early. When the film is held by the other
@@ -414,7 +416,7 @@ rest of the suite, which is `unittest`. `tests/e2e/` has no `__init__.py`, so
 ### Running them
 
 ```sh
-tools/run_e2e.sh                    # every scenario in both modes, offscreen (about 25 minutes)
+tools/run_e2e.sh                    # every scenario in both modes, offscreen (about 40 minutes)
 tools/run_e2e.sh -k inprocess       # pytest's own arguments are passed on
 tools/run_e2e.sh tests/e2e/test_manual_capture.py
 ```
@@ -441,10 +443,17 @@ the launcher (`lobster_roll.__main__.prepare()` and `install()`), with the test 
   drives it.
 - `app.start_roll(name, frames, per_strip)` and `app.answer(State.DONE, handle=…)`, which clicks
   Continue on each question after `handle(prompt)` has done its part (`app.loading(format, …)` feeds
-  the strip in at "Load the strip"). A frame that teaches the frame spacing is centred first with the
-  arrows (`app.centre_frame(k)`, `jog_to` on the truth's frame centre). `app.use_saved_spacing(format,
-  pitch)` stands for an earlier roll that remembered the spacing: frame 1 offers it, and the scan
-  runs at that distance without teaching.
+  the strip in at "Load the strip"; `stop=` ends it early, for example to click Re-centre once a frame
+  is saved). A frame that teaches the frame spacing or is to be re-centred is centred first
+  (`app.centre_frame(k)`): by default with the Manual panel's 1 mm arrows (`jog_to` on the truth's
+  frame centre, to 0.6 mm); with `app.person = SimulatedPerson(seed=…)` set, that person centres it
+  with the page's keys (`app.press_jog`: Shift+arrow, arrow, Alt+arrow) and confirms with Return
+  (`app.press(key)`), as at the bench. `app.use_saved_spacing(format, pitch)` stands for an earlier
+  roll that remembered the spacing: frame 1 offers it, and the scan runs at that distance without
+  teaching.
+- `app.rig.load(…, camera={"latency_s": True, "noise": True, "blur_px": True})` turns live view's
+  effects on at their estimates for that film ([Live-view effects](#live-view-effects));
+  `pitch_drift_mm_per_frame=…` and `frame_pitches=…` space its frames unevenly.
 - `app.wait(cond, what, timeout_s)`: waits on the event loop, never a fixed sleep.
 
 A new test is a function in a `tests/e2e/test_*.py` file that takes `app`. Scenario 1, shortened:

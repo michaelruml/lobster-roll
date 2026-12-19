@@ -16,7 +16,9 @@ if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 
 import lr_tests  # noqa: E402, F401  (isolated settings for DumbConvert and Lobster Roll; scratch removed at exit)
+from lr_tests.centring import SimulatedPerson  # noqa: E402
 from PySide6.QtCore import Qt, QTimer  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton  # noqa: E402
 
 import dumbconvert.app as dc  # noqa: E402
@@ -91,6 +93,9 @@ class App:
     output: Path                                   # Settings › Output folder (Roll scan)
     manual_folder: Path                            # Settings › Manual folder (Capture Frame)
     events: list[p.Event] = field(default_factory=list)   # every event the app's client received
+    # Who centres the frames the roll asks to be centred: None, the Manual panel's 1 mm arrows to
+    # `CENTRED_MM` (`jog_to`); a `SimulatedPerson`, the page's keys to their aim, then Return
+    person: SimulatedPerson | None = None
 
     # --- What is on screen ------------------------------------------------------------------------
 
@@ -231,9 +236,39 @@ class App:
         return film["leader_mm"] + frame_centre_mm(k, film["pitch_mm"], tuple(film["frame_pitches"]),
                                                     film["pitch_drift_mm_per_frame"])
 
-    def centre_frame(self, k: int) -> None:
-        """Centre frame `k` with the Manual panel's arrows, as the frames that teach the spacing are."""
-        self.jog_to(self.frame_centre_mm(k))
+    def centre_frame(self, k: int) -> float:
+        """Centre frame `k` as the frames that teach the spacing or are re-centred are: with the Manual
+        panel's arrows (`jog_to`), or, when `person` is set, with the page's keys as that person does
+        (`SimulatedPerson.centre`, reading the rig's truth for live view). Returns where frame `k` was
+        left from the gate centre (mm, + forward)."""
+        if self.person is None:
+            self.jog_to(self.frame_centre_mm(k))
+        else:
+            centre = self.frame_centre_mm(k)
+            self.person.centre(lambda: self.rig.offset_mm() - centre, self.press_jog)
+        return self.rig.offset_mm() - self.frame_centre_mm(k)
+
+    def press(self, key: Qt.Key, mod: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier) -> None:
+        """Press a key on the Capture page (its page-local shortcuts). The window is brought to the front
+        first: a shortcut only fires in the active window, and a message box closed earlier leaves none."""
+        if not self.win.isActiveWindow():
+            self.win.activateWindow()
+            self.wait(self.win.isActiveWindow, "the window to be active", 5)
+        QTest.keyClick(self.page, key, mod)
+
+    def press_jog(self, mm: float) -> None:
+        """The jog key for `mm` (a `SimulatedPerson`'s press): Shift+arrow 10 mm, the arrow 1 mm, Alt+arrow
+        the nudge (`FINE_JOGS`, about 0.02 mm); waits for the device's done of that move."""
+        key = Qt.Key.Key_Right if mm > 0 else Qt.Key.Key_Left
+        if abs(mm) >= 5:
+            mod = Qt.KeyboardModifier.ShiftModifier
+        elif abs(mm) >= 0.5:
+            mod = Qt.KeyboardModifier.NoModifier
+        else:
+            mod = Qt.KeyboardModifier.AltModifier
+        done = len(self.done_events())
+        self.press(key, mod)
+        self.wait(lambda: len(self.done_events()) > done and not self.page.moving, f"the {mm:+g} mm jog to end", 10)
 
     def use_saved_spacing(self, format: str, pitch_mm: float) -> None:
         """As if an earlier roll had taught `pitch_mm` for the camera open and `format` and remembered it:
@@ -257,8 +292,8 @@ class App:
                stop: Callable[[], bool] | None = None, timeout_s: float = MOVE_TIMEOUT_S) -> list[Prompt]:
         """Answer the roll's questions with Continue until it reaches one of `until` (or `stop()` is
         true); `handle(prompt)` runs first (load the strip, type the leader, centre the frame). A frame
-        that teaches the spacing or is to be centred again (`PromptKind.TEACH`, `RECENTRE`) is centred with
-        the arrows first, as a person does.
+        that teaches the spacing or is to be centred again (`PromptKind.TEACH`, `RECENTRE`) is centred first
+        (`centre_frame`), as a person does; with `person` set, Return confirms it instead of Continue.
         Returns the prompts seen. `timeout_s` is per step: the longest a frame, a load or a question may take."""
         seen: list[Prompt] = []
 
@@ -279,6 +314,10 @@ class App:
             if prompt.kind in (PromptKind.TEACH, PromptKind.RECENTRE):
                 self.centre_frame(self.job.spec.strip_of(prompt.frame)[1])
                 self.wait(self.prompt_ready, "Continue after the jogs", 10)
+                if self.person is not None:
+                    self.press(Qt.Key.Key_Return)          # Return confirms the centring (as Continue)
+                    self.wait(lambda asked=prompt: self.page.roll_prompt is not asked, "Return to confirm", 10)
+                    continue
             self.click(self.page.continue_btn)
             self.wait(lambda asked=prompt: self.page.roll_prompt is not asked, "the question to go", 10)
 

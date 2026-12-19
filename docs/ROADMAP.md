@@ -104,6 +104,16 @@ already understands (`Verdict.FRAME`, `NO_FILM`, `JAM`; `Correction.offset_mm`, 
 - Recorded live-view clips from the bench (dense frames, thin frames, a blank frame, a frame with a
   dark sky edge) stored as test fixtures; the detector's answers on them are pinned in tests.
 
+**Note from phase 09B (calibration redesign, 2026-12-19).** Set Up Robolobster (`calibration/auto.py`),
+the taught frame spacing and Re-centre (`capture/roll_job.py`) were built and tested on the simulator
+only. Their precision figures are *estimates* still to be checked on the D810 bench with real
+negatives, dense and thin: image shift read to *est.* ±0.1 px (`calibration/shift.py`), each roller's
+backlash to *est.* ±0.05 mm, the learned frame spacing to *est.* ±0.1 mm, and a person centring a frame
+by eye to *est.* ±0.2 mm (`tests/lr_tests/centring.py`). The teach step is manual today: the person
+centres the first frames on the live-view centre line. Once this detector centres frames reliably, it
+can replace that step (and the Re-centre prompt): the same commanded travel between centred frames
+gives the spacing, with the detector doing the centring.
+
 ## 3. End-of-film and jam detection
 
 Issue: [#3](https://github.com/michaelruml/lobster-roll/issues/3).

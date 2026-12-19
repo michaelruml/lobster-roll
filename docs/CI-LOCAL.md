@@ -218,3 +218,17 @@ rehearsed on the Mac (macOS 26.1, Apple Silicon, `.venv`), where the macOS-only 
 | `LOBSTER_ROLL_CHECK_SIMULATOR=1 python -m lobster_roll --simulate` | "SIMULATED Robolobster badge: shown", hello from the in-process simulator, exit 0 |
 | `--robolobster-sim --tcp 5555`, then `--device socket://localhost:5555 --check-connection` and the conformance suite over it | hello answered; 42 tests OK (5 skipped), 51 s; the simulator stopped on `kill` |
 | `ruff check .` / `pyright` / `tools/check_hooks.py` / `actionlint` | clean / 0 errors / all 7 hooks in place / clean |
+
+## 2026-12-19, phase 09B gate (on top of `20b6ec00`)
+
+The phase's gate, run on the Mac (macOS 26.1, Apple Silicon, `.venv`, Python 3.13.15) before the
+commit that adds the 09B end-to-end tests and docs. The unit suite and the E2E run were run one after
+the other (run together, `run_e2e.sh` reports the unit suite's scratch folder as left behind).
+
+| Check | Result |
+|---|---|
+| `ruff check .` / `pyright` / `tools/check_hooks.py` | clean / 0 errors / all 7 hooks in place (no new hook this phase) |
+| `tools/check_protocol_film_level.py` | protocol is film-level: 25 files checked |
+| `git diff 23fbcf83 -- protocol firmware` (the phase's start, before `5ba594d1`) | empty: no protocol or firmware change |
+| unittest (`QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests`) | 1184 tests OK (10 skipped, 1 expected failure), 28 min 15 s |
+| `tools/run_e2e.sh` (both modes, offscreen) | 28 passed in 40 min 58 s, nothing left in `$TMPDIR`. New: `test_set_up_robolobster_then_check_calibration_agrees` (live view with latency, noise and blur; Check Calibration's drift after the set-up 0.26 mm on the truth, limit 0.5 mm est.), `test_teaching_an_uncut_120_roll_with_noise_and_latency_then_scanning_it` (learned spacing 0.03 mm of film from the truth, limit 0.1 mm est.) and `test_re_centre_mid_roll_keeps_a_drifting_roll_centred` (frames 1-9 within 0.18 mm, limit 0.3 mm est.); the measuring wizard still tested once, through Advanced… |

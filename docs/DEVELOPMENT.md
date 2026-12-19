@@ -121,10 +121,12 @@ shell that runs the suite; `tests/lr_tests/test_open_device.py` shows how.
 
 `tests/e2e/` runs the real Lobster Roll window on the simulated Robolobster and the simulated camera:
 manual capture, whole uncut 35 mm and 120 rolls, a short strip with its leader (and the app's refusal
-of anything under 215 mm), Resume after a disconnect, a jam, a slip and the end of the film, Calibrate
-and Check Calibration, and the hand-over to Convert with an export. Each scenario runs twice: on the
+of anything under 215 mm), Resume after a disconnect, a jam, a slip and the end of the film, Set Up
+Robolobster (and the measuring wizard behind its Advanced…) with Check Calibration, teaching the frame
+spacing on an uncut 120 roll with live view's noise and latency on, Re-centre on a roll whose spacing
+drifts, and the hand-over to Convert with an export. Each scenario runs twice: on the
 in-process simulator (`LOBSTER_ROLL_SIMULATE=1`) and on a `SimServer` reached with `--device
-socket://…`. The film moves in real time, so the whole run takes about 30 minutes:
+socket://…`. The film moves in real time, so the whole run takes about 40 minutes:
 
 ```sh
 tools/run_e2e.sh                  # everything, offscreen; leaves nothing in $TMPDIR

@@ -3,7 +3,7 @@
 # simulated camera, every scenario in both modes (in-process simulator and SimServer over TCP),
 # offscreen, with pytest and pytest-qt (requirements-dev.txt). docs/SIMULATOR.md, "Writing an E2E test".
 #
-#   tools/run_e2e.sh                       every scenario, both modes (about 30 minutes: the film moves
+#   tools/run_e2e.sh                       every scenario, both modes (about 40 minutes: the film moves
 #                                          in real time)
 #   tools/run_e2e.sh -k inprocess          pytest's own arguments are passed on
 #

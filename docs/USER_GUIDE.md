@@ -11,7 +11,7 @@ your camera takes each frame over USB.
 Contents: [Install](#install) · [Try it without hardware](#try-it-without-hardware) ·
 [Connect the Robolobster and the camera](#connect-the-robolobster-and-the-camera) ·
 [Change the film format](#change-the-film-format) · [Manual mode](#manual-mode) ·
-[Calibration](#calibration) · [Frame advance settings](#frame-advance-settings) ·
+[Set Up Robolobster](#set-up-robolobster) · [Frame advance settings](#frame-advance-settings) ·
 [Roll scan](#roll-scan) · [Short strips and the leader](#short-strips-and-the-leader) ·
 [Converting](#converting) · [Troubleshooting](#troubleshooting)
 
@@ -79,7 +79,7 @@ More, including what each fault does: [SIMULATOR.md](SIMULATOR.md).
    with its firmware and protocol), then the camera opens and live view starts.
 
 If the Robolobster says "Not calibrated yet. Use Set Up Robolobster… for accurate frame spacing.", see
-[Calibration](#calibration). The app still works, with estimated spacing.
+[Set Up Robolobster](#set-up-robolobster). The app still works, with estimated spacing.
 
 If the cable comes out, the panel says so and offers **Reconnect**.
 
@@ -128,34 +128,43 @@ Scanning setup › Manual captures**.
 The **Camera** panel sets the shutter, aperture and ISO for each frame. White balance there changes
 only how live view looks: the scan is balanced on the film base when it converts.
 
-## Calibration
+## Set Up Robolobster
 
-The Robolobster cannot see the film. It only knows how far it has turned its rollers, so it needs to
-learn how far the film really moves per turn. A new Robolobster uses an estimate; calibration measures
-the real figure, once, and stores it on the Robolobster itself.
+The Robolobster cannot see the film. It only knows how far it has turned its rollers, and each roller
+has a little play in its gears. **Set Up Robolobster…** measures all of that from live view, once, and
+stores it on the Robolobster itself. You never measure anything.
 
-On the Capture page, click **Set Up Robolobster…**. Put film in from the left until a frame is in the
-gate (a strip of at least 6 frames or a whole roll), click **Continue**, and don't touch the film while
-it moves a few millimetres back and forth: live view measures everything. Then click **Save to
-Robolobster**. It needs live view, and an exposed frame in the gate.
+1. On the Capture page, click **Set Up Robolobster…**.
+2. "Put film in from the left until a frame is in the gate. Any film works: a strip of at least 6
+   frames or a whole roll." Then click **Continue**.
+3. "Setting up… the film moves a few millimetres back and forth. Don't touch it." Live view measures
+   each roller's play, both ways, and how well the two rollers agree. The film comes back to where you
+   put it.
+4. The result ("Robolobster is set up: gear play 0.6 mm, the two rollers agree to 0.1 %."). Click
+   **Save to Robolobster**.
 
-**Measuring by hand (Advanced…)** is for bench testing and needs a ruler. You need a strip of film
-**at least 228 mm long**, such as a 6-frame strip of 35 mm, and live view on.
+Use a cut strip when you can: only a strip whose end leaves the first roller lets the set-up compare the
+two rollers. With a whole roll it says so, and a roll scan of cut strips then asks you to centre one
+frame after the second roller takes over ([Re-centre](#re-centre)). On 35 mm the perforations also set
+the scale.
 
-1. On the Capture page, click **Set Up Robolobster…**, then **Advanced…**.
-2. Enter the strip's length. A strip of 400 mm or more also offers **Check with both rollers**, one
-   more measurement.
-3. Feed the strip in from the left until its leading edge is at the crosshair, then click **Next**.
-4. Follow each step: make a mark on the film, let the film move, then read where your mark is now.
-   The dialog says what the film just did ("The film moved about 80 mm…").
-5. The last step shows the result. Click **Save to Robolobster**.
+It needs live view, and an exposed frame in the gate: it stops with "Live view is needed for set-up…"
+or "Put an exposed frame in the gate. Clear film or an empty gate has nothing to measure.", and
+**Try Again** starts over once that is fixed. Nothing is written to the Robolobster before you save, so
+**Cancel**, at any point, leaves it as it was.
 
-Nothing is written to the Robolobster before you save, so **Cancel** leaves it as it was. If a
-reading shows the film slipped, the step simply repeats.
+The frame spacing is not part of the set-up: every Roll scan learns it from the first frames you
+centre ([Teaching the frame spacing](#teaching-the-frame-spacing)), in the Robolobster's own units, so
+a small error in the set-up cancels out.
 
 **Check Calibration…** advances the film five frames and measures in live view how far the frames
 drift ("Drift after 5 frames: 0.3 mm."). It changes nothing. If the drift jumps at the third advance,
 that is where the strip passes from the first roller to the second, not a calibration error.
+
+**Measuring by hand (Advanced…)** is for bench testing and needs a ruler: **Set Up Robolobster…** ›
+**Advanced…** opens the old measuring steps. It takes a strip of at least 228 mm (a 6-frame strip of
+35 mm); you mark the film, let it move, and read where your mark is now. Nothing is written before
+**Save to Robolobster**.
 
 ## Frame advance settings
 
@@ -198,6 +207,19 @@ A Roll scan takes a whole roll, frame by frame, into its own folder, then opens 
    the distance between frames ([below](#teaching-the-frame-spacing)). Then the scan runs by itself.
 6. After the last frame of a strip, the strip comes out and the app asks for the next one.
 7. "Roll scanned: 36 frames." The roll opens in Convert.
+
+### Keys while centring a frame
+
+| Key | What it does |
+|---|---|
+| <kbd>←</kbd> / <kbd>→</kbd> | Moves the film 1 mm back or forward |
+| <kbd>Shift</kbd>+<kbd>←</kbd> / <kbd>Shift</kbd>+<kbd>→</kbd> | Moves it 10 mm |
+| <kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>Alt</kbd>+<kbd>→</kbd> | Nudges it about 0.02 mm, for the last bit |
+| <kbd>Return</kbd> | Confirms the frame is centred (as **Continue**) |
+| <kbd>C</kbd> | During a scan: lets the next frame wait to be centred (as **Re-centre**) |
+
+The keys work while the Capture tab shows. Centre a frame on the line across the film, inside the
+frame outline.
 
 ### Teaching the frame spacing
 

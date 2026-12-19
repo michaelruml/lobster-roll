@@ -26,11 +26,17 @@ its length is its frames times the pitch (`uncut_length_mm`): 35 mm has 36 or 24
 912 mm), 120 has 16, 12, 10 or 8 (6×4.5, 6×6, 6×7, 6×9). These, and the simulator's strip-length cap
 (`SIM_MAX_STRIP_MM`, about 2,000 mm; the only device limit is 250 mm per move), are not defined in the
 design: they are placeholders from standard film arithmetic (LH-AIO review, 2026-12-17).
+
+Uneven spacing. A camera does not always space its frames evenly: `frame_spacing_mm` and
+`frame_centre_mm` take a list of per-frame spacings and a spool drift (the gap growing by a fixed amount
+every frame, as on cameras that space frames by turning the take-up spool), and `frames_length_mm` the
+film those frames fill. With neither, they are the uniform `(n - 1/2) × pitch` arithmetic above.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from enum import StrEnum
 
 __all__ = [
@@ -49,7 +55,11 @@ __all__ = [
     "check_strip",
     "eject_move_mm",
     "first_frame_offset_mm",
+    "frame_centre_mm",
     "frame_position_mm",
+    "frame_spacing_mm",
+    "frames_length_mm",
+    "frames_on_strip",
     "leader_needed_mm",
     "load_move_mm",
     "strip_length_mm",
@@ -142,6 +152,55 @@ def frame_position_mm(n: int, leader_mm: float, pitch_mm: float) -> float:
     if n < 1:
         raise ValueError(f"frames are counted from 1, not {n}")
     return LOAD_TO_GATE_MM + first_frame_offset_mm(leader_mm, pitch_mm) + (n - 1) * pitch_mm
+
+
+def frame_spacing_mm(k: int, pitch_mm: float, frame_pitches: Sequence[float] = (), drift_mm: float = 0.0) -> float:
+    """From the centre of frame `k` (1 = the first) to the centre of frame k + 1.
+
+    `frame_pitches[k - 1]` when the list has it, otherwise `pitch_mm`; plus `drift_mm` for every frame
+    before k (spool drift: the spacing grows by `drift_mm` per frame, est.)."""
+    if k < 1:
+        raise ValueError(f"frames are counted from 1, not {k}")
+    base = frame_pitches[k - 1] if k <= len(frame_pitches) else pitch_mm
+    return base + drift_mm * (k - 1)
+
+
+def frame_centre_mm(n: int, pitch_mm: float, frame_pitches: Sequence[float] = (), drift_mm: float = 0.0) -> float:
+    """From the first end of the strip (after any leader) to the centre of frame `n` (1 = the first).
+
+    Frame 1 has half its spacing in front of it, as on an evenly spaced strip, where this is
+    `(n - 1/2) × pitch_mm`."""
+    if n < 1:
+        raise ValueError(f"frames are counted from 1, not {n}")
+    if not frame_pitches and not drift_mm:
+        return (n - 0.5) * pitch_mm
+    centre = frame_spacing_mm(1, pitch_mm, frame_pitches, drift_mm) / 2
+    for k in range(1, n):
+        centre += frame_spacing_mm(k, pitch_mm, frame_pitches, drift_mm)
+    return centre
+
+
+def frames_length_mm(frames: int, pitch_mm: float, frame_pitches: Sequence[float] = (), drift_mm: float = 0.0) -> float:
+    """The length of film `frames` frames fill: up to half a spacing past the last frame's centre
+    (`strip_length_mm` when they are evenly spaced)."""
+    if frames < 0:
+        raise ValueError(f"frames must not be negative: {frames}")
+    if frames == 0:
+        return 0.0
+    return (frame_centre_mm(frames, pitch_mm, frame_pitches, drift_mm)
+            + frame_spacing_mm(frames, pitch_mm, frame_pitches, drift_mm) / 2)
+
+
+def frames_on_strip(strip_mm: float, pitch_mm: float, frame_pitches: Sequence[float] = (),
+                    drift_mm: float = 0.0) -> int:
+    """How many frames, each with its whole spacing, fit on `strip_mm` of film (`strip_mm // pitch_mm`
+    when they are evenly spaced)."""
+    if not frame_pitches and not drift_mm:
+        return max(0, math.floor(strip_mm / pitch_mm + _EPS))
+    n = 0
+    while frames_length_mm(n + 1, pitch_mm, frame_pitches, drift_mm) <= strip_mm + _EPS:
+        n += 1
+    return n
 
 
 def load_move_mm(leader_mm: float, pitch_mm: float) -> float:

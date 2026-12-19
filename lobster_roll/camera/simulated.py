@@ -38,6 +38,28 @@ By default the view is wide enough to show the gaps on both sides of a centred f
 lit the same whatever the exposure settings (as on a body with exposure preview off); white balance
 tints it, and only it. Stills are DNGs (a Bayer mosaic with NegPy's simulated-camera tags, noise
 included) that the DumbConvert engine opens like a camera RAW, exposed by shutter, aperture and ISO.
+
+Frames need not be evenly spaced: a `FilmStrip` carries the film truth's `frame_pitches` and
+`pitch_drift_mm_per_frame` (`advance/strip.py`, `frame_centre_mm`), and each frame is drawn centred on
+its own centre.
+
+Live-view effects
+-----------------
+
+`LiveViewEffects` makes live view less perfect, as a real body's is, for calibration tests. All are off
+by default, and then live view is exactly as above:
+
+* `latency_s`: a frame shows the film as it was that long ago (est. 0.1 s, `LATENCY_S`). The camera
+  samples the film position every time it renders, so it shows the newest sample at least that old.
+* `noise`: Gaussian noise on every live-view frame, its standard deviation as a share of full scale
+  (est. 0.01, `NOISE`).
+* `blur_px`: a Gaussian blur of that radius in pixels (est. 0.7, `BLUR_PX`).
+* `crop`: a tighter view across the film, at 3:2: `"perforations"` leaves out the perforations and
+  both film edges (the image area and 1 mm of base on each side), `"edges"` leaves out only both film
+  edges (1 mm in from each).
+
+They come from the `effects` argument, or from the film source: `SimRobolobster.camera_options`
+(in process) or the control port's `camera` (over TCP), which the control port's `load` sets.
 """
 
 from __future__ import annotations
@@ -46,8 +68,9 @@ import io
 import logging
 import math
 import threading
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -55,8 +78,9 @@ import numpy as np
 import tifffile
 from negpy_capture.simulated import gphoto as sim_gphoto
 from negpy_capture.simulated.images import BASE_DENSITY
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from lobster_roll.advance.strip import frame_centre_mm, frame_spacing_mm
 from lobster_roll.camera import macos_claim
 from lobster_roll.camera.base import (
     APERTURE,
@@ -76,18 +100,22 @@ from lobster_roll.camera.base import (
     LiveViewUnsupported,
     NotRaw,
 )
+from lobster_roll.device.clock import Clock, RealClock
 
 __all__ = [
     "BACKEND",
+    "CROPS",
     "FORMAT_35",
     "FORMATS",
     "MODEL",
     "NO_FILM_MODEL",
     "FilmFormat",
     "FilmStrip",
+    "LiveViewEffects",
     "Shot",
     "SimulatedBackend",
     "SimulatedCamera",
+    "crop_view_mm",
     "format_for_pitch",
     "test_pattern",
 ]
@@ -157,16 +185,40 @@ class FilmStrip:
     strip_mm: float = 228.0
     leader_mm: float = 0.0
     seed: int = 0
+    frame_pitches: tuple[float, ...] = ()  # uneven spacing, as `FilmTruth.frame_pitches`
+    pitch_drift_mm_per_frame: float = 0.0
 
     @property
     def length_mm(self) -> float:
         return self.leader_mm + self.strip_mm
 
     @property
+    def uneven(self) -> bool:
+        return bool(self.frame_pitches) or bool(self.pitch_drift_mm_per_frame)
+
+    def centre_mm(self, n: int) -> float:
+        """Frame n's centre, in mm from the strip's first end (after the leader)."""
+        return frame_centre_mm(n, self.format.pitch_mm, self.frame_pitches, self.pitch_drift_mm_per_frame)
+
+    @property
     def frames(self) -> int:
         """How many whole frames fit on the strip (6 on a 228 mm strip of 35 mm)."""
         f = self.format
-        return max(0, math.floor((self.strip_mm - f.gap_mm / 2 - f.frame_mm[0]) / f.pitch_mm + 1e-9) + 1)
+        if not self.uneven:
+            return max(0, math.floor((self.strip_mm - f.gap_mm / 2 - f.frame_mm[0]) / f.pitch_mm + 1e-9) + 1)
+        n = 0
+        while self.centre_mm(n + 1) + f.frame_mm[0] / 2 <= self.strip_mm + 1e-9:
+            n += 1
+        return n
+
+    def slot_ends_mm(self) -> np.ndarray:
+        """Where each frame's share of the film ends, from the strip's first end: half-way to the next
+        frame's centre (frame n's share runs from end n - 1, or the start, to end n)."""
+        f = self.format
+        count = self.frames + 1
+        return np.array([self.centre_mm(n) + frame_spacing_mm(n, f.pitch_mm, self.frame_pitches,
+                                                               self.pitch_drift_mm_per_frame) / 2
+                         for n in range(1, count + 1)])
 
     @classmethod
     def from_truth(cls, truth: Any, seed: int = 0) -> FilmStrip:
@@ -174,13 +226,97 @@ class FilmStrip:
         it has one, otherwise the one its pitch picks."""
         named = next((f for f in FORMATS if f.name == getattr(truth, "format", None)), None)
         fmt = format_for_pitch(truth.pitch_mm) if named is None else named.with_pitch(truth.pitch_mm)
-        return cls(fmt, truth.strip_mm, truth.leader_mm, seed)
+        pitches = tuple(float(x) for x in getattr(truth, "frame_pitches", None) or ())
+        drift = float(getattr(truth, "pitch_drift_mm_per_frame", 0.0) or 0.0)
+        return cls(fmt, truth.strip_mm, truth.leader_mm, seed, pitches, drift)
 
 
 def default_view_mm(fmt: FilmFormat) -> tuple[float, float]:
     """A 3:2 view showing a whole frame and the gaps on both sides of it, 5 mm beyond each."""
     along = max(fmt.pitch_mm + 10.0, 1.5 * (fmt.frame_mm[1] + 4.0))
     return along, along / 1.5
+
+
+CROPS = ("perforations", "edges")
+
+
+def crop_view_mm(fmt: FilmFormat, crop: str) -> tuple[float, float]:
+    """A tighter 3:2 view (`LiveViewEffects.crop`), still long enough for a whole frame and 1 mm past it.
+
+    `"perforations"`: the image area and 1 mm of base on each side, never reaching the perforations
+    (35 mm: 26 mm across). `"edges"`: 1 mm in from each film edge (35 mm: 33 mm across)."""
+    if crop == "perforations":
+        across = fmt.frame_mm[1] + 2.0
+        if fmt.perforations:
+            across = min(across, fmt.width_mm - 2 * (PERF_EDGE_MM + PERF_SIZE_MM[1]) - 1.0)
+    elif crop == "edges":
+        across = fmt.width_mm - 2.0
+    else:
+        raise ValueError(f"crop must be one of {', '.join(CROPS)}, not {crop!r}")
+    return max(1.5 * across, fmt.frame_mm[0] + 2.0), across
+
+
+# --- Live-view effects -----------------------------------------------------------------------------
+
+LATENCY_S = 0.1  # est.: how far behind the film a body's live view runs
+NOISE = 0.01  # est.: noise standard deviation, a share of full scale
+BLUR_PX = 0.7  # est.: blur radius in live-view pixels
+_EFFECT_LIMITS = {"latency_s": 2.0, "noise": 0.5, "blur_px": 10.0}
+_EFFECT_DEFAULTS = {"latency_s": LATENCY_S, "noise": NOISE, "blur_px": BLUR_PX}
+_HISTORY = 256  # film-position samples kept for the latency
+
+
+@dataclass(frozen=True)
+class LiveViewEffects:
+    """How far live view falls short of perfect (see the module doc). All off by default."""
+
+    latency_s: float = 0.0
+    noise: float = 0.0
+    blur_px: float = 0.0
+    crop: str | None = None
+    seed: int = 0  # picks the noise
+
+    @property
+    def off(self) -> bool:
+        return self == LiveViewEffects(seed=self.seed)
+
+    @classmethod
+    def realistic(cls, crop: str | None = None, seed: int = 0) -> LiveViewEffects:
+        """Every effect at its estimate: 0.1 s latency, 1 % noise, 0.7 px blur."""
+        return cls(LATENCY_S, NOISE, BLUR_PX, crop, seed)
+
+    @classmethod
+    def from_options(cls, options: Mapping[str, object] | None) -> LiveViewEffects:
+        """From the control port's `camera` options. `true` for a number takes its estimate; a missing
+        key is off. Raises ValueError for an option the camera does not have or a bad value."""
+        if not options:
+            return cls()
+        if not isinstance(options, Mapping):
+            raise ValueError("camera options are an object: latency_s, noise, blur_px, crop, seed")
+        extra = set(options) - {"latency_s", "noise", "blur_px", "crop", "seed"}
+        if extra:
+            raise ValueError(f"camera: unknown option(s) {', '.join(sorted(extra))}")
+        values: dict[str, Any] = {}
+        for key, top in _EFFECT_LIMITS.items():
+            v = options.get(key)
+            if v is None or v is False:
+                continue
+            if v is True:
+                v = _EFFECT_DEFAULTS[key]
+            if isinstance(v, bool) or not isinstance(v, int | float) or not 0 <= v <= top:
+                raise ValueError(f"camera: {key} must be a number from 0 to {top:g} (or true), not {v!r}")
+            values[key] = float(v)
+        crop = options.get("crop")
+        if crop is not None and crop not in CROPS:
+            raise ValueError(f"camera: crop must be one of {', '.join(CROPS)}, not {crop!r}")
+        seed = options.get("seed", 0)
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise ValueError(f"camera: seed must be a whole number, not {seed!r}")
+        return cls(crop=crop, seed=seed, **values)
+
+    def to_options(self) -> dict[str, object]:
+        """The options that are on, as `from_options` reads them (empty: none)."""
+        return {k: v for k, v in asdict(self).items() if v}
 
 
 # --- Rendering -------------------------------------------------------------------------------------
@@ -231,8 +367,13 @@ def render(strip: FilmStrip | None, offset_mm: float | None, view_mm: tuple[floa
     out[np.ix_(rows, base)] = np.power(10.0, -BASE_DENSITY).astype(np.float32)
 
     rel = s - strip.leader_mm  # mm into the strip
-    n = np.floor(rel / f.pitch_mm).astype(int) + 1
-    u = (rel - (n - 1) * f.pitch_mm - f.gap_mm / 2) / f.frame_mm[0]
+    if strip.uneven:  # each frame centred on its own centre, its share ending half-way to the next
+        n = np.searchsorted(strip.slot_ends_mm(), rel, side="right") + 1
+        centres = np.array([strip.centre_mm(k) for k in range(1, strip.frames + 2)])
+        u = (rel - centres[np.clip(n, 1, len(centres)) - 1]) / f.frame_mm[0] + 0.5
+    else:
+        n = np.floor(rel / f.pitch_mm).astype(int) + 1
+        u = (rel - (n - 1) * f.pitch_mm - f.gap_mm / 2) / f.frame_mm[0]
     in_frame = base & (u >= 0) & (u <= 1) & (n >= 1) & (n <= strip.frames)
     frame_rows = np.abs(y) <= f.frame_mm[1] / 2
     v = (y[frame_rows] + f.frame_mm[1] / 2) / f.frame_mm[1]
@@ -356,6 +497,17 @@ def _strip_from_owner(offset: OffsetSource | None) -> Callable[[], FilmStrip | N
     return None
 
 
+def _effects_from_owner(offset: OffsetSource | None) -> Callable[[], LiveViewEffects] | None:
+    """For `sim.film_offset_mm`: read `sim.camera_options` live (the control port's `load` sets them)."""
+    owner = getattr(offset, "__self__", None)
+    if owner is None or not hasattr(owner, "camera_options"):
+        return None
+    return lambda: LiveViewEffects.from_options(owner.camera_options)
+
+
+EffectsSource = LiveViewEffects | Callable[[], LiveViewEffects] | None
+
+
 class SimulatedCamera:
     """A simulated camera looking at the film in the gate; implements `Camera`.
 
@@ -365,7 +517,10 @@ class SimulatedCamera:
     shows up. `view_mm` is the camera's view (along, across); `unavailable` lists controls the body
     reports as unavailable (an aperture on a manual lens, say); `raw=False` makes it shoot JPEG, so
     `capture` raises NotRaw; `live_view=False` is a body without live view. `test_pattern`, a label,
-    shows `test_pattern()` instead of any film (a device with no film model).
+    shows `test_pattern()` instead of any film (a device with no film model). `effects` are the
+    live-view effects (`LiveViewEffects`, or a callable giving them); left out, they are read from
+    `sim.camera_options` when `film_offset_mm` is `sim.film_offset_mm`, else off. `clock` times the
+    latency: the simulator's clock by default, else the wall clock.
     """
 
     def __init__(
@@ -380,12 +535,18 @@ class SimulatedCamera:
         raw: bool = True,
         live_view: bool = True,
         test_pattern: str | None = None,
+        effects: EffectsSource = None,
+        clock: Clock | None = None,
     ) -> None:
         self.test_pattern = test_pattern
         self._offset = film_offset_mm
         if film is None and film_offset_mm is not None:
             film = _strip_from_owner(film_offset_mm) or FilmStrip()
         self._film = film
+        self._effects = effects if effects is not None else _effects_from_owner(film_offset_mm)
+        self._clock: Clock = clock or getattr(getattr(film_offset_mm, "__self__", None), "clock", None) or RealClock()
+        self._seen: deque[tuple[float, float | None]] = deque(maxlen=_HISTORY)  # (time, film offset) samples
+        self._noise_rng: np.random.Generator | None = None
         self._view_mm = view_mm
         info = info or BACKEND.info()
         if not live_view:
@@ -427,21 +588,49 @@ class SimulatedCamera:
         return film() if callable(film) else film
 
     @property
+    def effects(self) -> LiveViewEffects:
+        """The live-view effects in force now."""
+        e = self._effects
+        try:
+            return (e() if callable(e) else e) or LiveViewEffects()
+        except ValueError:  # bad options on the film source: none rather than no live view
+            log.exception("the simulated camera's effects cannot be read")
+            return LiveViewEffects()
+
+    @property
     def view_mm(self) -> tuple[float, float]:
         if self._view_mm is not None:
             return self._view_mm
         strip = self.strip
-        return default_view_mm(strip.format if strip is not None else FORMAT_35)
+        fmt = strip.format if strip is not None else FORMAT_35
+        crop = self.effects.crop
+        return default_view_mm(fmt) if crop is None else crop_view_mm(fmt, crop)
 
     def film_offset_mm(self) -> float | None:
         return None if self._offset is None or self.test_pattern is not None else self._offset()
 
-    def _transmittance(self, size: tuple[int, int]) -> tuple[np.ndarray, float | None]:
+    def _seen_offset(self, latency_s: float) -> float | None:
+        """The film offset live view shows now: sampled now, and with a latency the newest sample at
+        least `latency_s` old (the oldest kept when none is that old)."""
+        now, offset = self._clock.now(), self.film_offset_mm()
+        seen = self._seen
+        if seen and seen[-1][0] >= now:
+            seen.pop()
+        seen.append((now, offset))
+        if latency_s <= 0:
+            seen.clear()
+            return offset
+        due = now - latency_s + 1e-6  # slack for clock steps that do not add up exactly
+        while len(seen) > 1 and seen[1][0] <= due:
+            seen.popleft()
+        return seen[0][1]
+
+    def _transmittance(self, size: tuple[int, int], latency_s: float = 0.0) -> tuple[np.ndarray, float | None]:
         """What the sensor sees at `size` (h, w), and the film offset it was rendered at."""
         if self.test_pattern is not None:
             return test_pattern(size, self.test_pattern), None
         with self._lock:
-            strip, offset, view = self.strip, self.film_offset_mm(), self.view_mm
+            strip, offset, view = self.strip, self._seen_offset(latency_s), self.view_mm
         return render(strip, offset, view, size), offset
 
     def px_per_mm(self, width: int | None = None) -> float:
@@ -464,13 +653,24 @@ class SimulatedCamera:
     # ----- live view -----------------------------------------------------------------------------
 
     def live_view_frame(self) -> bytes:
-        """One live-view frame, rendered now, as JPEG bytes (what `start_live_view` sends)."""
+        """One live-view frame, rendered now, as JPEG bytes (what `start_live_view` sends), with the
+        live-view effects in force."""
         with self._lock:
             values = dict(self._values)
-        t, _ = self._transmittance(self._live_size())
+        effects = self.effects
+        t, _ = self._transmittance(self._live_size(), effects.latency_s)
         display = np.clip(t * 0.95 * _wb_gains(values), 0.0, 1.0) ** (1 / 2.2)
+        img = Image.fromarray((display * 255 + 0.5).astype(np.uint8))
+        if effects.blur_px > 0:
+            img = img.filter(ImageFilter.GaussianBlur(effects.blur_px))
+        if effects.noise > 0:
+            with self._lock:
+                if self._noise_rng is None:
+                    self._noise_rng = np.random.default_rng(effects.seed)
+                noise = self._noise_rng.normal(0.0, effects.noise * 255, (img.height, img.width, 1))
+            img = Image.fromarray(np.clip(np.asarray(img, np.float32) + noise, 0, 255).astype(np.uint8))
         out = io.BytesIO()
-        Image.fromarray((display * 255 + 0.5).astype(np.uint8)).save(out, "JPEG", quality=92)
+        img.save(out, "JPEG", quality=92)
         return out.getvalue()
 
     def start_live_view(self, on_frame: FrameCallback) -> None:
@@ -620,15 +820,17 @@ class SimulatedBackend:
         self.camera_options: dict[str, Any] = {}
         self._offset: OffsetSource | None = None
         self._film: StripSource = None
+        self._effects: EffectsSource = None
         self._pattern: str | None = None
 
     def show_test_pattern(self, label: str = NO_FILM_MODEL) -> None:
         """Show `test_pattern()` with `label` from now on, as for a device with no film model."""
-        self._offset, self._film, self._pattern = None, None, label
+        self._offset, self._film, self._effects, self._pattern = None, None, None, label
 
-    def attach(self, source: Any, film: StripSource = None) -> None:
-        """Look at `source`'s film from now on (None: an empty gate)."""
+    def attach(self, source: Any, film: StripSource = None, effects: EffectsSource = None) -> None:
+        """Look at `source`'s film from now on (None: an empty gate). `effects` as `SimulatedCamera`'s."""
         self._pattern = None
+        self._effects = effects
         if source is None:
             self._offset, self._film = None, None
         elif callable(source):
@@ -645,8 +847,8 @@ class SimulatedBackend:
     def open(self, info: CameraInfo) -> SimulatedCamera:
         if self.claimed_by is not None:
             raise macos_claim.claimed_error(self.claimed_by)
-        return SimulatedCamera(self._offset, film=self._film, info=info, test_pattern=self._pattern,
-                               **self.camera_options)
+        options = {"effects": self._effects, **self.camera_options}
+        return SimulatedCamera(self._offset, film=self._film, info=info, test_pattern=self._pattern, **options)
 
 
 BACKEND = SimulatedBackend()

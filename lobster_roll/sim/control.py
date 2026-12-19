@@ -9,6 +9,8 @@ JSON lines, one request per line and one reply per line (docs/SIMULATOR.md, "Con
 
     {"id": 1, "cmd": "truth"}                      -> {"id": 1, "ok": true, "truth": {...}}
     {"id": 2, "cmd": "load", "format": "35 mm", "uncut": true}
+    {"id": 2, "cmd": "load", "format": "120 6×7", "uncut": true, "pitch_drift_mm_per_frame": 0.3,
+     "camera": {"latency_s": true, "noise": 0.02, "crop": "perforations"}}
     {"id": 3, "cmd": "unload"}
     {"id": 4, "cmd": "fault", "spec": "jam:at_mm=30"}       (the text `--fault` takes)
     {"id": 5, "cmd": "clear", "kind": "jam"}                (kind left out: every fault)
@@ -34,13 +36,12 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 
-from lobster_roll.advance.strategy import LEADER_MAX_MM, LEADER_MIN_MM, PRESETS
+from lobster_roll.advance.strategy import LEADER_MAX_MM, LEADER_MIN_MM, PITCH_MAX_MM, PITCH_MIN_MM, PRESETS
 from lobster_roll.advance.strip import (
     SIM_MAX_STRIP_MM,
     UNCUT_FRAMES,
     UNCUT_LEADER_MM,
-    strip_length_mm,
-    uncut_length_mm,
+    frames_length_mm,
 )
 from lobster_roll.device.transport import SerialTransport, Transport, TransportError
 from lobster_roll.sim.robolobster import FilmTruth, SimRobolobster
@@ -65,6 +66,9 @@ CONTROL_MAX_LINE = 16384  # a `truth` line is longer than the protocol's 512 byt
 SUBSCRIBE_INTERVAL_S = 0.05  # `subscribe` sends at most 20 truth lines a second
 REQUEST_TIMEOUT_S = 2.0
 RETRY_S = 1.0  # a camera source whose control port went away tries again after this long
+EFFECTS_MAX_AGE_S = 0.5  # the camera's effects change only with `load`: read them at most twice a second
+PITCH_RANGE_MM = (PITCH_MIN_MM, PITCH_MAX_MM)  # every frame spacing, as Settings takes a pitch
+MAX_DRIFT_MM = 5.0  # spool drift per frame the simulator takes, either way (a placeholder bound)
 READ_POLL_S = 0.2  # how often a session looks whether the server is closing
 
 
@@ -91,6 +95,8 @@ def film_to_load(
     uncut: bool = False,
     frames: int | None = None,
     leader_mm: float | None = None,
+    frame_pitches: list[float] | tuple[float, ...] | None = None,
+    pitch_drift_mm_per_frame: float | None = None,
 ) -> FilmTruth:
     """The film `load` puts in, on `like`'s rollers. Raises ValueError for one the simulator refuses.
 
@@ -98,23 +104,31 @@ def film_to_load(
     the first of `UNCUT_FRAMES`) times the pitch long, with no leader unless one is given
     (`UNCUT_LEADER_MM`). A strip is `length_mm` long, or `frames` times the pitch, or the format's
     default strip; its leader is `leader_mm` (default none). Lengths are capped at `SIM_MAX_STRIP_MM`.
+
+    `frame_pitches` (the spacing after each frame, frame 1 to 2 first; the format's pitch past the
+    list's end) and `pitch_drift_mm_per_frame` (spool drift, added per frame) space the frames unevenly;
+    "frames times the pitch" is then the length those frames fill (`advance/strip.py`).
     """
     preset = PRESETS.get(format)
     if preset is None:
         raise ValueError(f"unknown format {format!r}; one of {', '.join(PRESETS)}")
     pitch = preset.pitch_mm
+    pitches = _pitches(frame_pitches)
+    drift = 0.0 if pitch_drift_mm_per_frame is None else _number("pitch_drift_mm_per_frame", pitch_drift_mm_per_frame)
+    if abs(drift) > MAX_DRIFT_MM:
+        raise ValueError(f"pitch_drift_mm_per_frame must be -{MAX_DRIFT_MM:g} to {MAX_DRIFT_MM:g}, not {drift:g}")
     if frames is not None and (isinstance(frames, bool) or not isinstance(frames, int) or frames < 1):
         raise ValueError(f"frames must be a whole number of at least 1, not {frames!r}")
     if uncut:
         if length_mm is not None:
             raise ValueError("an uncut roll is frames × pitch long: give frames, not length_mm")
-        length = uncut_length_mm(frames if frames is not None else UNCUT_FRAMES[format][0], pitch)
+        length = frames_length_mm(frames if frames is not None else UNCUT_FRAMES[format][0], pitch, pitches, drift)
         leader = UNCUT_LEADER_MM if leader_mm is None else leader_mm
     else:
         if length_mm is not None and frames is not None:
             raise ValueError("give length_mm or frames for a strip, not both")
         if frames is not None:
-            length = strip_length_mm(frames, pitch)
+            length = frames_length_mm(frames, pitch, pitches, drift)
         elif length_mm is not None:
             length = _number("length_mm", length_mm)
         else:
@@ -125,7 +139,23 @@ def film_to_load(
         raise ValueError(f"the film must be more than 0 and at most {SIM_MAX_STRIP_MM:g} mm long, not {length:g} mm")
     if not LEADER_MIN_MM <= leader <= LEADER_MAX_MM:
         raise ValueError(f"leader_mm must be {LEADER_MIN_MM:g} to {LEADER_MAX_MM:g}, not {leader:g}")
-    return like.reloaded(strip_mm=float(length), pitch_mm=pitch, leader_mm=leader, format=format, uncut=uncut)
+    film = like.reloaded(strip_mm=float(length), pitch_mm=pitch, leader_mm=leader, format=format, uncut=uncut,
+                         frame_pitches=pitches, pitch_drift_mm_per_frame=drift)
+    if film.uneven:
+        lo, hi = PITCH_RANGE_MM
+        worst = [film.spacing_mm(k) for k in range(1, max(1, film.frames) + 1)]
+        if min(worst) < lo or max(worst) > hi:
+            raise ValueError(f"every frame spacing must be {lo:g} to {hi:g} mm; these run "
+                             f"{min(worst):g} to {max(worst):g} mm")
+    return film
+
+
+def _pitches(value: object) -> tuple[float, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list | tuple):
+        raise ValueError(f"frame_pitches must be a list of numbers, not {value!r}")
+    return tuple(_number("each of frame_pitches", v) for v in value)
 
 
 def _number(name: str, value: object) -> float:
@@ -146,7 +176,8 @@ def _format_name(film: FilmTruth) -> str | None:
 
 def truth(sim: SimRobolobster) -> dict[str, Any]:
     """One moment of the simulator, as `truth` reports it: the hidden film truth (`film`, None when the
-    device is empty), the device's own state (`device`), and each section (`sections`)."""
+    device is empty), the simulated camera's live-view effects (`camera`, empty when off), the device's
+    own state (`device`), and each section (`sections`)."""
     with sim.synced():
         f = sim.film
         held = f.holding()
@@ -159,7 +190,9 @@ def truth(sim: SimRobolobster) -> dict[str, Any]:
                 "leader_mm": _mm(f.leader_mm),
                 "length_mm": _mm(f.length_mm),
                 "pitch_mm": f.pitch_mm,
-                "frames": math.floor(f.strip_mm / f.pitch_mm + 1e-9),
+                "frame_pitches": list(f.frame_pitches),
+                "pitch_drift_mm_per_frame": f.pitch_drift_mm_per_frame,
+                "frames": f.frames,
                 "offset_mm": _mm(f.film_offset_mm()),
                 "leading_edge_mm": _mm(f.leading_edge_mm),
                 "trailing_edge_mm": _mm(f.trailing_edge_mm),
@@ -172,6 +205,7 @@ def truth(sim: SimRobolobster) -> dict[str, Any]:
         coil = "on" if sim.coils_energised else "off"
         return {
             "film": film,
+            "camera": dict(sim.camera_options),
             "device": {
                 "state": str(sim.state),
                 "pos_mm": sim.pos_mm,
@@ -234,12 +268,18 @@ class ControlHandler:
             _no_params(cmd, params)
             return {"truth": self.truth()}
         if cmd == "load":
-            extra = set(params) - {"format", "length_mm", "uncut", "frames", "leader_mm"}
+            from lobster_roll.camera.simulated import LiveViewEffects  # numpy and PIL only when loading
+
+            extra = set(params) - {"format", "length_mm", "uncut", "frames", "leader_mm", "frame_pitches",
+                                   "pitch_drift_mm_per_frame", "camera"}
             if extra:
                 raise ControlError(f"load: unexpected parameter(s) {', '.join(sorted(extra))}")
             if "format" not in params:
                 raise ControlError(f"load: give a format, one of {', '.join(PRESETS)}")
-            sim.load_film(film_to_load(sim.film, **params))
+            effects = LiveViewEffects.from_options(params.pop("camera", None))
+            film = film_to_load(sim.film, **params)
+            sim.camera_options = effects.to_options()
+            sim.load_film(film)
             return {"truth": self.truth()}
         if cmd == "unload":
             _no_params(cmd, params)
@@ -428,6 +468,7 @@ class ControlClient:
         self._lock = threading.Lock()
         self._next_id = 0
         self._failed_at: float | None = None  # when the camera sources last failed to reach it
+        self._effects: tuple[float, Any] | None = None  # (read at, LiveViewEffects)
         self._subscriptions: list[Subscription] = []
 
     def __repr__(self) -> str:
@@ -506,7 +547,8 @@ class ControlClient:
         return self.request("truth")["truth"]
 
     def load(self, format: str, **params: Any) -> dict[str, Any]:
-        """Load film (`length_mm`, `uncut`, `frames`, `leader_mm` as `film_to_load`); the new truth."""
+        """Load film (`length_mm`, `uncut`, `frames`, `leader_mm`, `frame_pitches`,
+        `pitch_drift_mm_per_frame` as `film_to_load`; `camera`, the live-view effects); the new truth."""
         return self.request("load", format=format, **params)["truth"]
 
     def unload(self) -> dict[str, Any]:
@@ -556,6 +598,23 @@ class ControlClient:
         self._failed_at = None
         return film
 
+    def camera_effects(self) -> Any:
+        """The simulated camera's `LiveViewEffects` set by `load` (off while not reachable); read at
+        most every `EFFECTS_MAX_AGE_S`."""
+        from lobster_roll.camera.simulated import LiveViewEffects
+
+        now = time.monotonic()
+        if self._effects is not None and now - self._effects[0] < EFFECTS_MAX_AGE_S:
+            return self._effects[1]
+        effects = LiveViewEffects()
+        if self._failed_at is None or now - self._failed_at >= RETRY_S:
+            try:
+                effects = LiveViewEffects.from_options(self.truth().get("camera"))
+            except (ControlError, ValueError) as e:
+                log.debug("the simulated camera's effects cannot be read: %s", e)
+        self._effects = (now, effects)
+        return effects
+
     def film_offset_mm(self) -> float | None:
         """Where the gate centre is from the film's leading edge (None: no film, or not reachable)."""
         film = self._film()
@@ -591,7 +650,7 @@ def attach_camera(device_url: str, backend: Any = None) -> ControlClient | None:
     except ValueError:
         client = None
     if client is not None and client.answers():
-        backend.attach(client.film_offset_mm, film=client.film_strip)
+        backend.attach(client.film_offset_mm, film=client.film_strip, effects=client.camera_effects)
         _attached = client
         log.info("the simulated camera follows the film at %s", client.url)
         return client

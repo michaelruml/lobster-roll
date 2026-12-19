@@ -33,7 +33,11 @@ when none runs); without `at_mm` they fire at once.
 
 `load_film()` puts another strip (or none, `FilmTruth.empty()`) in the device and `power_cycle()`
 restarts it fresh with the same film: what the Simulator window and the control port
-(`lobster_roll/sim/control.py`) do. `steps` counts the half-steps each section's motor was driven;
+(`lobster_roll/sim/control.py`) do. A strip's frames need not be evenly spaced: `FilmTruth`'s
+`frame_pitches` and `pitch_drift_mm_per_frame` move them (`advance/strip.py`, `frame_centre_mm`).
+`camera_options` are the simulated camera's live-view effects (latency, noise, blur, crop; see
+`camera/simulated.py`'s `LiveViewEffects`), kept here so a camera looking at this simulator, in process
+or through the control port, reads them. `steps` counts the half-steps each section's motor was driven;
 `linked`, `active_faults()` and `faults_injected` are what the window and `truth` show of the faults.
 """
 
@@ -48,7 +52,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from lobster_roll import DEVICE_NAME
-from lobster_roll.advance.strip import FEED_IN_MM
+from lobster_roll.advance.strip import FEED_IN_MM, frame_centre_mm, frame_spacing_mm, frames_on_strip
 from lobster_roll.calibration.calib_block import CalibBlock, CalibBlockError
 from lobster_roll.device import protocol as p
 from lobster_roll.device.clock import Clock, RealClock, VirtualClock
@@ -154,6 +158,10 @@ class FilmTruth:
     segments: list[TruthSegment] = field(default_factory=list)
     format: str | None = None  # the film format's name (`strategy.PRESETS`) when it was loaded by name
     uncut: bool = False  # a whole roll, not a cut strip
+    # Uneven frame spacing: the spacing after each frame (frame 1 to 2 first; `pitch_mm` past the list's
+    # end), and the spool drift added per frame (est.), as cameras that space by the take-up spool do.
+    frame_pitches: tuple[float, ...] = ()
+    pitch_drift_mm_per_frame: float = 0.0
 
     def __post_init__(self) -> None:
         if self.follows not in ("upstream", "downstream"):
@@ -173,15 +181,23 @@ class FilmTruth:
 
     def reloaded(
         self, *, strip_mm: float, pitch_mm: float, leader_mm: float = 0.0, format: str | None = None,
-        uncut: bool = False,
+        uncut: bool = False, frame_pitches: tuple[float, ...] = (), pitch_drift_mm_per_frame: float = 0.0,
     ) -> FilmTruth:
         """Another strip fed in at the loading point, on these rollers: the true mm per step, backlash,
-        slip and lost steps carry over (they belong to the device), a jam does not (it was the film's)."""
+        slip and lost steps carry over (they belong to the device), a jam does not (it was the film's),
+        nor does the frame spacing (it is the new film's)."""
         return replace(
             self, strip_mm=strip_mm, pitch_mm=pitch_mm, leader_mm=leader_mm, format=format, uncut=uncut,
+            frame_pitches=tuple(frame_pitches), pitch_drift_mm_per_frame=pitch_drift_mm_per_frame,
             leading_edge_mm=self.section_x[0] + FEED_IN_MM, jammed=False, lost_steps=list(self.lost_steps),
             segments=[],
         )
+
+    def same_film(self) -> FilmTruth:
+        """This strip fed in again at the loading point (a power cycle)."""
+        return self.reloaded(strip_mm=self.strip_mm, pitch_mm=self.pitch_mm, leader_mm=self.leader_mm,
+                             format=self.format, uncut=self.uncut, frame_pitches=self.frame_pitches,
+                             pitch_drift_mm_per_frame=self.pitch_drift_mm_per_frame)
 
     @property
     def has_film(self) -> bool:
@@ -213,9 +229,36 @@ class FilmTruth:
         """
         return self.leading_edge_mm
 
+    @property
+    def uneven(self) -> bool:
+        """Whether the frames are spaced other than every `pitch_mm`."""
+        return bool(self.frame_pitches) or bool(self.pitch_drift_mm_per_frame)
+
+    @property
+    def frames(self) -> int:
+        """How many frames, each with its whole spacing, the strip holds."""
+        return frames_on_strip(self.strip_mm, self.pitch_mm, self.frame_pitches, self.pitch_drift_mm_per_frame)
+
+    def spacing_mm(self, k: int) -> float:
+        """From frame k's centre to frame k + 1's."""
+        return frame_spacing_mm(k, self.pitch_mm, self.frame_pitches, self.pitch_drift_mm_per_frame)
+
     def frame_centre_mm(self, n: int) -> float:
         """Where frame n (1 = the first frame) is centred, in mm from the leading edge."""
-        return self.leader_mm + (n - 0.5) * self.pitch_mm
+        return self.leader_mm + frame_centre_mm(n, self.pitch_mm, self.frame_pitches, self.pitch_drift_mm_per_frame)
+
+    def frame_offset_mm(self, n: int) -> float:
+        """How far frame n's centre sits from the gate centre, in mm along the film; + is further forward
+        (as `calibration.check.frame_offset_mm` reads it in live view)."""
+        return self.film_offset_mm() - self.frame_centre_mm(n)
+
+    def nearest_frame(self) -> tuple[int, float]:
+        """The frame whose centre is nearest the gate centre, and its `frame_offset_mm`."""
+        n = min(max(1, round(self.frame_at_gate())), max(1, self.frames))
+        for k in (n - 1, n + 1):  # uneven spacing: the rounded guess can be one off
+            if 1 <= k <= max(1, self.frames) and abs(self.frame_offset_mm(k)) < abs(self.frame_offset_mm(n)):
+                n = k
+        return n, self.frame_offset_mm(n)
 
     def in_gate(self) -> bool:
         """Whether there is film (or leader) in the gate at all; False shows the camera an empty gate."""
@@ -228,7 +271,12 @@ class FilmTruth:
 
     def frame_at_gate(self) -> float:
         """The frame number centred in the gate now; 1.5 is half-way between frames 1 and 2."""
-        return (self.film_offset_mm() - self.leader_mm) / self.pitch_mm + 0.5
+        if not self.uneven:
+            return (self.film_offset_mm() - self.leader_mm) / self.pitch_mm + 0.5
+        offset, n = self.film_offset_mm(), 1
+        while self.frame_centre_mm(n + 1) <= offset and n < self.frames + 1:
+            n += 1
+        return n + (offset - self.frame_centre_mm(n)) / self.spacing_mm(n)
 
     def drive(self, steps: tuple[float, float], direction: int) -> float:
         """Turn each section's motor by `steps` (signed) while the film travels in `direction`.
@@ -417,6 +465,9 @@ class SimRobolobster:
         self.late_tolerance_s: float | None = None if isinstance(self.clock, VirtualClock) else LATE_TOLERANCE_S
         self.film = film if film is not None else FilmTruth()
         self.pinmap_verified = pinmap_verified
+        # The simulated camera's live-view effects (`LiveViewEffects.to_options()`; empty: none). Set by
+        # the control port's `load`; a power cycle keeps them (they belong to the camera, not the device).
+        self.camera_options: dict[str, object] = {}
         self.serial = serial
         self.fw = fw
         self.hw = hw
@@ -551,9 +602,7 @@ class SimRobolobster:
         steps go."""
         with self._lock:
             self._tick()
-            f = self.film
-            film = f.reloaded(strip_mm=f.strip_mm, pitch_mm=f.pitch_mm, leader_mm=f.leader_mm, format=f.format,
-                              uncut=f.uncut)
+            film = self.film.same_film()
             film.slip_rate, film.lost_steps = 0.0, [0.0, 0.0]
             self.film = film
             self._fresh()

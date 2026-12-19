@@ -182,9 +182,10 @@ with ControlClient("socket://localhost:5556") as control:
 ```json
 {"id": 1, "ok": true, "truth": {
   "film": {"format": "35 mm", "uncut": false, "strip_mm": 228.0, "leader_mm": 0.0, "length_mm": 228.0,
-           "pitch_mm": 38.0, "frames": 6, "offset_mm": -96.5, "leading_edge_mm": -96.5,
-           "trailing_edge_mm": -324.5, "holders": "first", "in_gate": false, "frame_in_gate": null,
-           "jammed": false, "slip_rate": 0.0},
+           "pitch_mm": 38.0, "frame_pitches": [], "pitch_drift_mm_per_frame": 0.0, "frames": 6,
+           "offset_mm": -96.5, "leading_edge_mm": -96.5, "trailing_edge_mm": -324.5, "holders": "first",
+           "in_gate": false, "frame_in_gate": null, "jammed": false, "slip_rate": 0.0},
+  "camera": {},
   "device": {"state": "IDLE", "pos_mm": 0.0, "fault": null, "zeroed": false, "calibrated": false,
              "drive": "off", "linked": true, "faults": {}, "faults_injected": 0},
   "sections": [{"x_mm": -101.5, "steps": 0, "coil": "off", "holds_film": true},
@@ -195,7 +196,11 @@ with ControlClient("socket://localhost:5556") as control:
   loaded. Positions are in mm from the gate centre, forward is `+`. `offset_mm` is how far along the
   film, from its leading edge, the gate centre is (what the simulated camera draws); `holders` is
   `first`, `second`, `both` or `none`; `frame_in_gate` is the frame number centred in the gate (2.5 is
-  half-way between frames 2 and 3), or `null` when the gate is empty.
+  half-way between frames 2 and 3), or `null` when the gate is empty. `frame_pitches` and
+  `pitch_drift_mm_per_frame` are the uneven spacing `load` was given (empty and 0 when the frames sit
+  every `pitch_mm`), and `frames` counts the frames that fit with their whole spacing.
+- `camera` is the simulated camera's live-view effects as `load` set them (empty: none), see
+  [Live-view effects](#live-view-effects).
 - `device` is what the device itself knows: its state, its commanded position `pos_mm`, and whether
   the drive is energised. Next to it, from the simulator: `linked` (a host is connected; a
   `disconnect` fault ends it), `faults`, the injected faults still in force (`armed` ones waiting for
@@ -226,6 +231,69 @@ carries the new `truth`. `format` is one of `35 mm`, `120 6×4.5`, `120 6×6`, `
 
 The rollers stay as they were: their hidden calibration error and backlash, an injected slip and
 lost steps carry over to the new film. A jam does not: it was the old film's.
+
+Uneven frame spacing, for testing how Lobster Roll learns and follows it:
+
+```json
+{"id": 6, "cmd": "load", "format": "35 mm", "length_mm": 240, "frame_pitches": [38, 40, 37.5, 39, 38.5]}
+{"id": 7, "cmd": "load", "format": "120 6×7", "uncut": true, "pitch_drift_mm_per_frame": 0.3}
+```
+
+- `frame_pitches` is the spacing after each frame, centre to centre: frame 1 to 2 first, then 2 to 3,
+  and so on; past the end of the list the format's pitch applies. Frame 1 has half its spacing in front
+  of it, as on an evenly spaced strip.
+- `pitch_drift_mm_per_frame` is spool drift (est.): every spacing is that much longer than the one
+  before, as on cameras that space frames by turning the take-up spool, where the gap grows along a
+  120 roll. It adds to `frame_pitches` when both are given, and may be negative; at most 5 mm.
+- Every spacing must be 10 to 120 mm, the range Settings takes for a pitch. With either option,
+  "`frames` times the pitch" (an uncut roll, or a strip given by `frames`) means the length those frames
+  fill, so all of them fit.
+- `FilmTruth.frame_centre_mm(n)`, `film_offset_mm`, `frame_in_gate` and the simulated camera all follow
+  the spacing (`advance/strip.py`'s `frame_centre_mm`). `FilmTruth.nearest_frame()` gives the frame
+  nearest the gate centre and how far it sits from it (+ forward), as a person sees it in live view.
+
+### Live-view effects
+
+`load` also sets how the simulated camera's live view falls short of perfect, with `camera`:
+
+```json
+{"id": 8, "cmd": "load", "format": "120 6×7", "uncut": true,
+ "camera": {"latency_s": true, "noise": 0.02, "blur_px": true, "crop": "perforations", "seed": 4}}
+```
+
+| Option | What it does | `true` means |
+|---|---|---|
+| `latency_s` | each frame shows the film as it was this long ago (at most 2 s) | 0.1 s (est.) |
+| `noise` | Gaussian noise on every frame, its standard deviation a share of full scale (at most 0.5) | 0.01 (est.) |
+| `blur_px` | a Gaussian blur of this radius in live-view pixels (at most 10) | 0.7 px (est.) |
+| `crop` | a tighter 3:2 view across the film: `perforations` leaves out the perforations and both film edges (35 mm: 26 mm across), `edges` leaves out only both film edges (1 mm in from each) | (no default) |
+| `seed` | picks the noise | |
+
+Every effect is off unless given, and a `load` without `camera` turns them all off again, so the
+camera behaves exactly as before. A power cycle keeps them (they belong to the camera, not the device).
+Latency, noise and blur are for live view only (a still is taken when it is taken, and its DNG
+has its own sensor noise); a crop frames stills too. In Python the same effects are `camera/simulated.py`'s `LiveViewEffects`
+(`LiveViewEffects.realistic()` turns on every estimate), passed as `SimulatedCamera(..., effects=...)`
+or read from `SimRobolobster.camera_options`.
+
+Latency is what a calibration has to wait out: after a move ends, live view goes on showing the film
+moving for `latency_s`. The camera samples the film position every time it draws a frame and shows the
+newest sample at least that old, on the simulator's clock (a `VirtualClock` in tests).
+
+### A simulated person
+
+`tests/lr_tests/centring.py`'s `SimulatedPerson(sigma_mm=0.2, seed=…)` centres a frame on the live-view
+centre line with the jog keys as a person at the bench does: it reads the nearest frame's true offset
+(`FilmTruth.nearest_frame()`, or the control port's truth), presses Shift+arrow (10 mm), the arrow
+(1 mm) or Alt+arrow (about 0.02 mm), one at a time, looking after each, and always finishes coming
+forward. Its aim is off by a seeded error of at most `sigma_mm` (est. 0.2 mm), and it stops within
+0.05 mm of that aim. `person.centre(read_offset, jog)` does one frame and returns where it left it;
+`person.moves(offset_mm)` lists the presses for film that follows every jog exactly.
+
+Why it backs off and comes forward: a reverse move ends with the device's forward finish, and only the
+section downstream of the motion gets its gear play taken up early. When the film is held by the other
+section alone, a reverse move lands up to the backlash (about 0.5 mm) away from what was asked, so a
+reverse Alt press can even move the film forward. Forward moves land where asked.
 
 ### `unload`
 
